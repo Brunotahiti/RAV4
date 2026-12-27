@@ -2,7 +2,7 @@ name: Déployer RAV·Dash sur GitHub Pages
 
 on:
   push:
-    branches: ["main", "master"]
+    branches: ["main", "master", "claude/zen-ride-334ald"]
   workflow_dispatch:
 
 permissions:
