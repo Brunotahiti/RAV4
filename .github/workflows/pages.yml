@@ -1,5 +1,7 @@
 name: Déployer RAV·Dash sur GitHub Pages
 
+# Préalable (une seule fois) : Settings → Pages → Source : « GitHub Actions ».
+
 on:
   push:
     branches: ["main", "master", "claude/zen-ride-334ald"]
@@ -23,12 +25,20 @@ jobs:
     steps:
       - name: Récupérer le code
         uses: actions/checkout@v4
+      - name: Préparer le site
+        # Seuls les fichiers de l'app sont publiés. L'identifiant du commit est inscrit dans
+        # sw.js : c'est ce changement qui fait arriver la mise à jour sur les téléphones.
+        run: |
+          mkdir _site
+          cp -r index.html app.css app.js obd.js sw.js manifest.webmanifest icons _site/
+          sed -i "s/const BUILD = 'dev';/const BUILD = '${GITHUB_SHA::7}';/" _site/sw.js
+          grep -q "const BUILD = '${GITHUB_SHA::7}';" _site/sw.js
       - name: Configurer Pages
         uses: actions/configure-pages@v5
-      - name: Téléverser le site (racine du dépôt)
+      - name: Téléverser le site
         uses: actions/upload-pages-artifact@v3
         with:
-          path: "."
+          path: "_site"
       - name: Déployer
         id: deployment
         uses: actions/deploy-pages@v4

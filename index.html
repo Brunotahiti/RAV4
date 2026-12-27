@@ -2,253 +2,245 @@
 <html lang="fr">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, maximum-scale=1.0, user-scalable=no">
-<meta name="theme-color" content="#0b0f14">
-<meta name="description" content="RAV-Dash : tableau de bord auto pour téléphone monté sur le pare-brise — compteur GPS, ordinateur de trajet, boussole, horloge, météo et lanceurs rapides. Thème jour/nuit automatique.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#05070a">
+<meta name="description" content="RAV·Dash : tableau de bord pour téléphone monté dans la voiture — compteur GPS, alerte de vitesse, ordinateur de trajet, données moteur OBD-II, météo et raccourcis.">
+<meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="apple-mobile-web-app-title" content="RAV-Dash">
+<meta name="apple-mobile-web-app-title" content="RAV·Dash">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="apple-touch-icon" href="icons/icon.svg">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="app.css">
-<title>RAV-Dash</title>
+<title>RAV·Dash</title>
 </head>
 <body data-theme="night" data-view="drive">
 
-  <!-- ====== ÉCRAN D'ACCUEIL / PERMISSION ====== -->
-  <div id="gate" class="gate">
-    <div class="gate-card">
-      <div class="gate-logo">RAV·DASH</div>
-      <p class="gate-sub">Tableau de bord pour ton RAV4</p>
-      <ul class="gate-feat">
-        <li>🛰️ Compteur de vitesse GPS</li>
-        <li>🧭 Boussole &amp; ordinateur de trajet</li>
-        <li>🌤️ Horloge &amp; météo locale</li>
-        <li>🚀 Lanceurs Maps · Musique · Appel</li>
-      </ul>
-      <button id="start-btn" class="gate-btn">Démarrer le tableau de bord</button>
-      <p class="gate-note">Autorise la localisation quand le téléphone le demande.<br>
-      Garde les yeux sur la route — règle tout à l'arrêt.</p>
-    </div>
-  </div>
+<!-- Icônes (traits) réutilisées par <use> -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-drive" viewBox="0 0 24 24"><path d="M4.2 17a9 9 0 1 1 15.6 0"/><path d="M12 13l4-5"/><circle cx="12" cy="13" r="1.4"/></symbol>
+    <symbol id="i-trip" viewBox="0 0 24 24"><circle cx="6" cy="18" r="2.2"/><circle cx="18" cy="6" r="2.2"/><path d="M8.2 18H15a3.5 3.5 0 0 0 0-7H9a3.5 3.5 0 0 1 0-7h6.8"/></symbol>
+    <symbol id="i-engine" viewBox="0 0 24 24"><path d="M7 9h8l2 2h2v6h-2l-2 2H9l-2-2H5v-6h2z"/><path d="M9 9V6h4v3M3 12v4M21 12v4"/></symbol>
+    <symbol id="i-links" viewBox="0 0 24 24"><rect x="4" y="4" width="6.5" height="6.5" rx="1.6"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.6"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.6"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.6"/></symbol>
+    <symbol id="i-set" viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+    <symbol id="i-hud" viewBox="0 0 24 24"><path d="M3 8l9-4 9 4M3 8v8l9 4 9-4V8"/><path d="M8 12h8"/></symbol>
+  </defs>
+</svg>
 
-  <!-- ====== BARRE DU HAUT ====== -->
-  <header class="topbar">
-    <div class="tb-left">
-      <span id="clock" class="clock">--:--</span>
-      <span id="date" class="date">—</span>
-    </div>
-    <div class="tb-center">
-      <span id="gps-dot" class="gps-dot" title="État GPS"></span>
-      <span id="gps-txt" class="gps-txt">GPS…</span>
-    </div>
-    <div class="tb-right">
-      <button class="icon-btn" id="btn-theme" title="Jour / Nuit" aria-label="Thème">🌙</button>
-      <button class="icon-btn" id="btn-full" title="Plein écran" aria-label="Plein écran">⛶</button>
-      <button class="icon-btn" id="btn-settings" title="Réglages" aria-label="Réglages">⚙️</button>
+<!-- ============ ÉCRAN DE DÉMARRAGE ============ -->
+<div id="gate" class="gate">
+  <div class="gate-card">
+    <div class="gate-logo">RAV·DASH</div>
+    <p class="gate-sub">Tableau de bord pour ton RAV4</p>
+    <button id="start-btn" class="btn-primary">Démarrer</button>
+    <button id="demo-btn" class="btn-ghost">Essayer en démonstration</button>
+    <p class="gate-note">Autorise la localisation quand le téléphone le demande.<br>Fais tes réglages à l'arrêt, garde les yeux sur la route.</p>
+  </div>
+</div>
+
+<div class="app">
+
+  <!-- ============ BANDEAU D'ÉTAT ============ -->
+  <header class="status">
+    <div class="st-clock"><span id="clock">--:--</span><span id="date"></span></div>
+    <div class="st-chips">
+      <span id="chip-demo" class="chip chip-demo" hidden>DÉMO</span>
+      <span id="chip-wx" class="chip" hidden><span id="wx-icon"></span><span id="wx-temp"></span></span>
+      <span id="chip-obd" class="chip chip-obd" hidden><i class="dot"></i>OBD</span>
+      <span id="chip-gps" class="chip chip-gps" data-state="wait"><i class="dot"></i><span id="gps-txt">GPS…</span></span>
     </div>
   </header>
 
-  <!-- ====== NAV ONGLETS ====== -->
-  <nav class="tabs">
-    <button class="tab is-active" data-go="drive">Conduite</button>
-    <button class="tab" data-go="trip">Trajet</button>
-    <button class="tab" data-go="engine">Moteur</button>
-    <button class="tab" data-go="launch">Lanceurs</button>
+  <!-- ============ NAVIGATION ============ -->
+  <nav class="rail" aria-label="Écrans">
+    <button class="rail-btn is-active" data-go="drive"><svg><use href="#i-drive"/></svg><span>Conduite</span></button>
+    <button class="rail-btn" data-go="trip"><svg><use href="#i-trip"/></svg><span>Trajet</span></button>
+    <button class="rail-btn" data-go="engine"><svg><use href="#i-engine"/></svg><span>Moteur</span></button>
+    <button class="rail-btn" data-go="links"><svg><use href="#i-links"/></svg><span>Raccourcis</span></button>
+    <button class="rail-btn rail-set" id="btn-settings"><svg><use href="#i-set"/></svg><span>Réglages</span></button>
   </nav>
 
   <main class="stage">
 
-    <!-- ====== VUE CONDUITE ====== -->
-    <section class="view view-drive" data-view="drive">
-      <div class="speedo">
-        <svg viewBox="0 0 200 200" class="speedo-svg" aria-hidden="true">
-          <circle class="sp-track" cx="100" cy="100" r="88"/>
-          <circle class="sp-arc" cx="100" cy="100" r="88" id="sp-arc"/>
+    <!-- ============ CONDUITE ============ -->
+    <section class="view view-drive" id="view-drive">
+      <div class="speedo" id="speedo">
+        <svg viewBox="0 0 240 240" class="gauge" aria-hidden="true">
+          <path class="g-track" d="M49.29 190.71A100 100 0 1 1 190.71 190.71" pathLength="100"/>
+          <path class="g-arc" id="sp-arc" d="M49.29 190.71A100 100 0 1 1 190.71 190.71" pathLength="100"/>
         </svg>
         <div class="speedo-core">
           <div id="speed-val" class="speed-val">0</div>
           <div id="speed-unit" class="speed-unit">km/h</div>
         </div>
+        <button id="limit-btn" class="limit" data-on="0" aria-label="Régler l'alerte de vitesse"><span id="limit-val">—</span></button>
       </div>
 
       <div class="drive-side">
-        <div class="mini">
-          <div class="mini-label">Cap</div>
-          <div class="mini-val"><span id="heading-card">—</span></div>
-          <div class="mini-sub"><span id="heading-deg">—</span>°</div>
+        <div class="tile">
+          <div class="t-label">Cap</div>
+          <div class="t-val"><span id="heading-card">—</span><small id="heading-deg"></small></div>
         </div>
-        <div class="mini">
-          <div class="mini-label">Altitude</div>
-          <div class="mini-val"><span id="alt-val">—</span></div>
-          <div class="mini-sub">m</div>
+        <div class="tile">
+          <div class="t-label">Trajet</div>
+          <div class="t-val"><span id="d-dist">0,0</span><small id="d-dist-u">km</small></div>
+          <div class="t-sub" id="d-time">0 min</div>
         </div>
-        <div class="mini weather" id="weather-card">
-          <div class="mini-label">Météo</div>
-          <div class="mini-val"><span id="wx-icon">·</span> <span id="wx-temp">—</span>°</div>
-          <div class="mini-sub" id="wx-desc">—</div>
+        <div class="tile" id="tile-wx">
+          <div class="t-label">Météo</div>
+          <div class="t-val"><span id="wx-big">—</span></div>
+          <div class="t-sub" id="wx-desc">en attente de position</div>
+        </div>
+        <div class="tile tile-obd" id="tile-obd" hidden>
+          <div class="t-label">Moteur · tr/min</div>
+          <div class="t-val"><span id="d-rpm">—</span></div>
+          <div class="t-sub"><span id="d-coolant">—</span> °C · <span id="d-lp100">—</span> L/100</div>
         </div>
       </div>
     </section>
 
-    <!-- ====== VUE TRAJET ====== -->
-    <section class="view view-trip" data-view="trip" hidden>
+    <!-- ============ TRAJET ============ -->
+    <section class="view view-trip" id="view-trip" hidden>
       <div class="trip-grid">
-        <div class="trip-cell big">
-          <div class="tc-label">Distance</div>
-          <div class="tc-val"><span id="t-dist">0.0</span><span class="tc-u">km</span></div>
-        </div>
-        <div class="trip-cell">
-          <div class="tc-label">Durée</div>
-          <div class="tc-val"><span id="t-time">00:00</span></div>
-        </div>
-        <div class="trip-cell">
-          <div class="tc-label">V. moyenne</div>
-          <div class="tc-val"><span id="t-avg">0</span><span class="tc-u">km/h</span></div>
-        </div>
-        <div class="trip-cell">
-          <div class="tc-label">V. max</div>
-          <div class="tc-val"><span id="t-max">0</span><span class="tc-u">km/h</span></div>
-        </div>
-        <div class="trip-cell">
-          <div class="tc-label">Temps roulé</div>
-          <div class="tc-val"><span id="t-moving">00:00</span></div>
-        </div>
+        <div class="cell cell-big"><div class="c-label">Distance</div><div class="c-val"><span id="t-dist">0,0</span><small id="t-dist-u">km</small></div></div>
+        <div class="cell"><div class="c-label">Temps roulé</div><div class="c-val" id="t-moving">0:00</div></div>
+        <div class="cell"><div class="c-label">Durée totale</div><div class="c-val" id="t-total">0:00</div></div>
+        <div class="cell"><div class="c-label">Moyenne</div><div class="c-val"><span id="t-avg">0</span><small class="u-speed">km/h</small></div></div>
+        <div class="cell"><div class="c-label">Maximum</div><div class="c-val"><span id="t-max">0</span><small class="u-speed">km/h</small></div></div>
       </div>
-      <button id="t-reset" class="wide-btn danger">Réinitialiser le trajet</button>
+      <button id="t-new" class="btn-line">Terminer et commencer un nouveau trajet</button>
+      <h3 class="sec-title">Trajets précédents</h3>
+      <div id="t-history" class="history"><p class="muted">Aucun trajet enregistré pour l'instant.</p></div>
     </section>
 
-    <!-- ====== VUE MOTEUR (OBD-II) ====== -->
-    <section class="view view-engine" data-view="engine" hidden>
-
-      <div id="obd-disconnected" class="obd-connect">
-        <div class="obd-ill">🔌</div>
+    <!-- ============ MOTEUR (OBD-II) ============ -->
+    <section class="view view-engine" id="view-engine" hidden>
+      <div id="obd-off" class="obd-off">
+        <svg class="obd-ill"><use href="#i-engine"/></svg>
         <h2>Données moteur en direct</h2>
-        <p>Branche un adaptateur <strong>OBD-II Bluetooth BLE</strong> sur la prise sous le volant,
-           puis connecte-le ici pour lire régime, température, conso et codes défaut.</p>
-        <button id="obd-connect-btn" class="gate-btn">Connecter l'adaptateur OBD-II</button>
-        <p id="obd-status" class="obd-status">—</p>
-        <p class="obd-warn" id="obd-warn"></p>
+        <p class="muted">Branche un adaptateur OBD-II <strong>Bluetooth LE</strong> sur la prise sous le volant, mets le contact, puis connecte-le ici.</p>
+        <button id="obd-connect" class="btn-primary">Connecter l'adaptateur</button>
+        <p id="obd-status" class="obd-status" role="status"></p>
+        <p id="obd-help" class="obd-help" hidden></p>
       </div>
 
-      <div id="obd-live" hidden>
-        <div class="obd-head">
-          <span id="obd-badge" class="obd-badge">● connecté</span>
-          <button id="obd-disconnect-btn" class="icon-btn" title="Déconnecter">⏏</button>
-        </div>
-
-        <div class="rpm-wrap">
-          <svg viewBox="0 0 200 200" class="speedo-svg" aria-hidden="true">
-            <circle class="sp-track" cx="100" cy="100" r="88"/>
-            <circle class="sp-arc" cx="100" cy="100" r="88" id="rpm-arc"/>
-          </svg>
-          <div class="speedo-core">
-            <div id="rpm-val" class="speed-val">0</div>
-            <div class="speed-unit">tr/min</div>
+      <div id="obd-on" hidden>
+        <div class="eng-top">
+          <div class="rpm" id="rpm">
+            <svg viewBox="0 0 240 240" class="gauge" aria-hidden="true">
+              <path class="g-track" d="M49.29 190.71A100 100 0 1 1 190.71 190.71" pathLength="100"/>
+              <path class="g-arc" id="rpm-arc" d="M49.29 190.71A100 100 0 1 1 190.71 190.71" pathLength="100"/>
+            </svg>
+            <div class="speedo-core">
+              <div id="rpm-val" class="rpm-val">—</div>
+              <div class="speed-unit">tr/min</div>
+            </div>
+          </div>
+          <div class="eng-grid">
+            <div class="cell" data-pid="coolant"><div class="c-label">Temp. moteur</div><div class="c-val"><span id="o-coolant">—</span><small>°C</small></div></div>
+            <div class="cell" data-pid="lp100"><div class="c-label">Consommation</div><div class="c-val"><span id="o-cons">—</span><small id="o-cons-u">L/100</small></div></div>
+            <div class="cell" data-pid="load"><div class="c-label">Charge</div><div class="c-val"><span id="o-load">—</span><small>%</small></div></div>
+            <div class="cell" data-pid="throttle"><div class="c-label">Papillon</div><div class="c-val"><span id="o-throttle">—</span><small>%</small></div></div>
+            <div class="cell" data-pid="fuel"><div class="c-label">Carburant</div><div class="c-val"><span id="o-fuel">—</span><small>%</small></div></div>
+            <div class="cell" data-pid="volt"><div class="c-label">Batterie</div><div class="c-val"><span id="o-volt">—</span><small>V</small></div></div>
+            <div class="cell" data-pid="intake"><div class="c-label">Air admis</div><div class="c-val"><span id="o-intake">—</span><small>°C</small></div></div>
+            <div class="cell" data-pid="speed"><div class="c-label">Vitesse</div><div class="c-val"><span id="o-speed">—</span><small class="u-speed">km/h</small></div></div>
           </div>
         </div>
 
-        <div class="obd-grid">
-          <div class="obd-cell"><div class="oc-l">Température moteur</div><div class="oc-v"><span id="o-coolant">—</span><span class="oc-u">°C</span></div></div>
-          <div class="obd-cell"><div class="oc-l">Charge moteur</div><div class="oc-v"><span id="o-load">—</span><span class="oc-u">%</span></div></div>
-          <div class="obd-cell"><div class="oc-l">Accélérateur</div><div class="oc-v"><span id="o-throttle">—</span><span class="oc-u">%</span></div></div>
-          <div class="obd-cell"><div class="oc-l">Conso instantanée</div><div class="oc-v"><span id="o-lp100">—</span><span class="oc-u">L/100</span></div></div>
-          <div class="obd-cell"><div class="oc-l">Carburant</div><div class="oc-v"><span id="o-fuel">—</span><span class="oc-u">%</span></div></div>
-          <div class="obd-cell"><div class="oc-l">Air admission</div><div class="oc-v"><span id="o-intake">—</span><span class="oc-u">°C</span></div></div>
-          <div class="obd-cell"><div class="oc-l">Tension batterie</div><div class="oc-v"><span id="o-volt">—</span><span class="oc-u">V</span></div></div>
-          <div class="obd-cell"><div class="oc-l">Vitesse (OBD)</div><div class="oc-v"><span id="o-speed">—</span><span class="oc-u">km/h</span></div></div>
-        </div>
-
-        <div class="dtc-box">
+        <div class="dtc">
           <div class="dtc-head">
-            <span>Codes défaut (voyant moteur)</span>
-            <button id="dtc-read" class="mini-btn">Lire</button>
+            <div><strong>Codes défaut</strong><span class="muted"> · voyant moteur</span></div>
+            <button id="dtc-read" class="btn-small">Lire</button>
           </div>
-          <div id="dtc-list" class="dtc-list">Appuie sur « Lire » pour vérifier.</div>
-          <button id="dtc-clear" class="wide-btn danger" hidden>Effacer les codes &amp; éteindre le voyant</button>
+          <div id="dtc-list" class="dtc-list muted">Appuie sur « Lire » pour interroger le véhicule.</div>
+          <button id="dtc-clear" class="btn-line btn-danger" hidden>Effacer les codes</button>
         </div>
+        <button id="obd-disconnect" class="btn-line">Déconnecter l'adaptateur</button>
       </div>
     </section>
 
-    <!-- ====== VUE LANCEURS ====== -->
-    <section class="view view-launch" data-view="launch" hidden>
-      <div class="launch-grid">
-        <a class="launch" href="https://maps.google.com/?q=my+location" data-nav="maps">
-          <span class="lc-ico">🗺️</span><span class="lc-txt">Google Maps</span></a>
-        <a class="launch" href="https://waze.com/ul" data-nav="waze">
-          <span class="lc-ico">🚗</span><span class="lc-txt">Waze</span></a>
-        <a class="launch" href="https://open.spotify.com" data-nav="spotify">
-          <span class="lc-ico">🎵</span><span class="lc-txt">Spotify</span></a>
-        <a class="launch" href="https://music.youtube.com" data-nav="ytm">
-          <span class="lc-ico">▶️</span><span class="lc-txt">YT Music</span></a>
-        <a class="launch" href="tel:" data-nav="tel">
-          <span class="lc-ico">📞</span><span class="lc-txt">Téléphone</span></a>
-        <a class="launch" href="sms:" data-nav="sms">
-          <span class="lc-ico">💬</span><span class="lc-txt">Messages</span></a>
-        <a class="launch" href="https://www.radio.fr" data-nav="radio">
-          <span class="lc-ico">📻</span><span class="lc-txt">Radio</span></a>
-        <a class="launch" href="https://weather.com" data-nav="wx">
-          <span class="lc-ico">🌦️</span><span class="lc-txt">Météo</span></a>
-      </div>
-      <p class="launch-note">Les liens s'ouvrent dans l'app installée si disponible. Personnalise-les dans le code (fichier <code>index.html</code>).</p>
+    <!-- ============ RACCOURCIS ============ -->
+    <section class="view view-links" id="view-links" hidden>
+      <h3 class="sec-title">Aller à</h3>
+      <div class="links-grid" id="dest-grid"></div>
+      <h3 class="sec-title">Appeler</h3>
+      <div class="links-grid" id="call-grid"></div>
+      <h3 class="sec-title">Applications</h3>
+      <div class="links-grid" id="app-grid"></div>
     </section>
 
   </main>
+</div>
 
-  <!-- ====== PANNEAU RÉGLAGES ====== -->
-  <div id="settings" class="sheet" hidden>
-    <div class="sheet-inner">
-      <div class="sheet-head">
-        <h2>Réglages</h2>
-        <button class="icon-btn" id="set-close" aria-label="Fermer">✕</button>
-      </div>
+<!-- ============ ALERTE DE VITESSE ============ -->
+<div id="sheet-limit" class="sheet" hidden>
+  <div class="sheet-card">
+    <div class="sheet-head"><h2>Alerte de vitesse</h2><button class="icon-btn" data-close aria-label="Fermer"><svg><use href="#i-close"/></svg></button></div>
+    <p class="muted">Le compteur passe au rouge (et sonne si le son est activé) au-dessus de la vitesse choisie.</p>
+    <div class="limit-grid" id="limit-grid"></div>
+  </div>
+</div>
 
-      <div class="set-row">
-        <label>Unité de vitesse</label>
-        <div class="seg" id="seg-unit">
-          <button data-val="kmh" class="is-active">km/h</button>
-          <button data-val="mph">mph</button>
-        </div>
-      </div>
+<!-- ============ RÉGLAGES ============ -->
+<div id="sheet-settings" class="sheet" hidden>
+  <div class="sheet-card">
+    <div class="sheet-head"><h2>Réglages</h2><button class="icon-btn" data-close aria-label="Fermer"><svg><use href="#i-close"/></svg></button></div>
 
-      <div class="set-row">
-        <label>Thème</label>
-        <div class="seg" id="seg-theme">
-          <button data-val="auto" class="is-active">Auto</button>
-          <button data-val="day">Jour</button>
-          <button data-val="night">Nuit</button>
-        </div>
-      </div>
+    <h3 class="sec-title">Affichage</h3>
+    <div class="row"><span>Unité</span><div class="seg" data-cfg="unit"><button data-val="kmh">km/h</button><button data-val="mph">mph</button></div></div>
+    <div class="row"><span>Thème</span><div class="seg" data-cfg="theme"><button data-val="auto">Auto</button><button data-val="day">Jour</button><button data-val="night">Nuit</button></div></div>
+    <div class="row"><span>Écran toujours allumé</span><div class="seg" data-cfg="wake"><button data-val="on">Oui</button><button data-val="off">Non</button></div></div>
+    <div class="row"><span>Affichage tête haute (reflet pare-brise)</span><button id="hud-btn" class="btn-small">Activer</button></div>
+    <div class="row" id="row-full"><span>Plein écran</span><button id="full-btn" class="btn-small">Basculer</button></div>
 
-      <div class="set-row">
-        <label>Garder l'écran allumé</label>
-        <div class="seg" id="seg-wake">
-          <button data-val="on" class="is-active">Oui</button>
-          <button data-val="off">Non</button>
-        </div>
-      </div>
+    <h3 class="sec-title">Alerte de vitesse</h3>
+    <div class="row"><span>Son d'alerte</span><div class="seg" data-cfg="beep"><button data-val="on">Oui</button><button data-val="off">Non</button></div></div>
+    <div class="row"><span>Tolérance</span><div class="seg" data-cfg="tol"><button data-val="0">0</button><button data-val="3">+3</button><button data-val="5">+5</button><button data-val="10">+10</button></div></div>
 
-      <div class="set-row">
-        <label>Taille de la vitesse</label>
-        <div class="seg" id="seg-size">
-          <button data-val="m">Normale</button>
-          <button data-val="l" class="is-active">Grande</button>
-          <button data-val="xl">Énorme</button>
-        </div>
-      </div>
+    <h3 class="sec-title">Raccourcis</h3>
+    <div class="row"><span>Application de guidage</span><div class="seg" data-cfg="nav"><button data-val="gmaps">Google Maps</button><button data-val="waze">Waze</button><button data-val="apple">Plans</button></div></div>
+    <label class="field"><span>Adresse « Maison »</span><input id="f-home" type="text" autocomplete="off" placeholder="ex. 12 rue des Fleurs, Papeete"></label>
+    <label class="field"><span>Adresse « Travail »</span><input id="f-work" type="text" autocomplete="off" placeholder="adresse"></label>
+    <div class="field-2">
+      <label class="field"><span>Contact 1 — nom</span><input id="f-c1n" type="text" autocomplete="off" placeholder="nom"></label>
+      <label class="field"><span>numéro</span><input id="f-c1t" type="tel" autocomplete="off" inputmode="tel" placeholder="+689…"></label>
+    </div>
+    <div class="field-2">
+      <label class="field"><span>Contact 2 — nom</span><input id="f-c2n" type="text" autocomplete="off" placeholder="nom"></label>
+      <label class="field"><span>numéro</span><input id="f-c2t" type="tel" autocomplete="off" inputmode="tel" placeholder="+689…"></label>
+    </div>
 
-      <div class="set-info">
-        <div>Précision GPS : <span id="set-acc">—</span> m</div>
-        <div>Écran éveillé : <span id="set-wake-state">—</span></div>
-      </div>
-      <p class="set-ver">RAV·Dash v1.0 — conçu pour ton RAV4.</p>
+    <h3 class="sec-title">Divers</h3>
+    <div class="row"><span>Mode démonstration (trajet simulé)</span><div class="seg" data-cfg="demo"><button data-val="on">Oui</button><button data-val="off">Non</button></div></div>
+    <div class="about">
+      <div>Précision GPS : <span id="set-acc">—</span></div>
+      <div>Écran maintenu allumé : <span id="set-wake">—</span></div>
+      <div>Version : <span id="set-ver">—</span></div>
+    </div>
+    <p class="muted small">Tes réglages et trajets restent sur ce téléphone. Seule la position arrondie est envoyée au service météo Open-Meteo.</p>
+  </div>
+</div>
+
+<!-- ============ CONFIRMATION ============ -->
+<div id="sheet-confirm" class="sheet sheet-center" hidden>
+  <div class="sheet-card sheet-small">
+    <h2 id="confirm-title">Confirmer</h2>
+    <p id="confirm-text" class="muted"></p>
+    <div class="confirm-btns">
+      <button id="confirm-no" class="btn-line">Annuler</button>
+      <button id="confirm-yes" class="btn-primary btn-danger-fill">Confirmer</button>
     </div>
   </div>
+</div>
 
-  <div id="toast" class="toast" hidden></div>
+<button id="hud-exit" class="hud-exit" hidden>Toucher pour quitter l'affichage tête haute</button>
+<div id="toast" class="toast" role="status" hidden></div>
 
-  <script src="obd.js"></script>
-  <script src="app.js"></script>
+<script src="obd.js"></script>
+<script src="app.js"></script>
 </body>
 </html>

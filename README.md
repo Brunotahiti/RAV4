@@ -1,90 +1,131 @@
-# RAV·Dash 🚗
+# RAV·Dash
 
-Tableau de bord auto pour ton **Toyota RAV4** — une application web (PWA) à ouvrir
-sur un téléphone ou une tablette monté(e) sur le support du tableau de bord.
+Un tableau de bord pour la voiture, qui s'ouvre sur le téléphone fixé au support :
+compteur de vitesse GPS, alerte de vitesse, ordinateur de trajet, météo, données moteur
+par la prise OBD-II, raccourcis vers la navigation, la musique et les appels.
 
-Elle remplace l'interface lente de l'autoradio par un affichage clair et grand-tactile,
-**sans câble** (GPS, horloge et météo fonctionnent en Wi-Fi/4G), et **installable**
-comme une vraie app, même utilisable hors-ligne pour l'affichage.
+C'est une simple page web installable (PWA) : pas de compte, pas de serveur, rien à compiler.
 
----
+> **Et l'écran d'origine du RAV4 ?** Le logiciel de l'autoradio Toyota ne peut pas être remplacé.
+> Le point complet (ce qu'on sait, ce qu'on ne sait pas, les options réalistes) est dans
+> [docs/ECRAN-RAV4.md](docs/ECRAN-RAV4.md).
 
-## ✨ Fonctions
+## Ce que fait l'app
 
-| Vue | Contenu |
-|-----|---------|
-| **Conduite** | Compteur de vitesse GPS (grand), arc de vitesse coloré, cap/boussole, altitude, météo locale |
-| **Trajet** | Distance parcourue, durée, vitesse moyenne, vitesse max, temps roulé — mémorisés |
-| **Moteur** | Données en direct via dongle **OBD-II Bluetooth** : régime, température, charge, accélérateur, conso instantanée, carburant, tension batterie, **lecture/effacement des codes défaut** |
-| **Lanceurs** | Raccourcis Maps, Waze, Spotify, YT Music, Téléphone, SMS, Radio, Météo |
+| Écran | Contenu |
+|---|---|
+| **Conduite** | Vitesse GPS en grands chiffres, cap, distance et durée du trajet, météo, résumé moteur. Panneau rond en bas du compteur : alerte de vitesse (le compteur passe au rouge et un bip retentit au-delà de la limite choisie + tolérance). |
+| **Trajet** | Distance, temps roulé, durée totale, vitesse moyenne et maximale, historique des 30 derniers trajets. Un trajet laissé plus de 4 h est rangé tout seul dans l'historique. |
+| **Moteur** | Avec un adaptateur OBD-II Bluetooth : régime, température moteur, consommation, charge, papillon, niveau de carburant, tension batterie, air admis, vitesse véhicule. Lecture et effacement des codes défaut (voyant moteur). |
+| **Raccourcis** | Itinéraire vers Maison / Travail dans l'app de guidage choisie, appel de deux contacts, ouverture de Maps, Waze, Plans, Spotify, YouTube Music, Apple Music. |
+| **Réglages** | km/h ou mph, thème jour / nuit / automatique (selon le lever et le coucher du soleil), écran toujours allumé, affichage tête haute (reflet dans le pare-brise), plein écran, mode démonstration. |
 
-- 🌙 **Thème jour/nuit automatique** (selon le lever/coucher du soleil réel de ta position)
-- 📺 **Écran maintenu allumé** (Wake Lock) + mode plein écran
-- ⚙️ **Réglages** : unité km/h ↔ mph, thème, taille des chiffres, remise à zéro du trajet
-- 📶 **Hors-ligne** : l'interface se charge sans réseau (seule la météo a besoin d'Internet)
-- 🔒 Aucune donnée envoyée : tout reste dans le navigateur ; la météo utilise l'API gratuite
-  [Open-Meteo](https://open-meteo.com) sans compte ni clé.
+Si le GPS se perd (tunnel, parking couvert) et que l'adaptateur OBD est connecté, le compteur
+affiche la vitesse lue sur le véhicule, avec la mention « OBD ».
 
----
+## Mise en ligne (une seule fois)
 
-## 📲 Installation (sur le téléphone monté dans la voiture)
+L'app doit être servie en **HTTPS** : le GPS, le Bluetooth et l'écran toujours allumé ne
+fonctionnent pas autrement. GitHub Pages le fait gratuitement pour un dépôt public.
 
-Le compteur GPS a besoin d'une page servie en **HTTPS**. Le plus simple : GitHub Pages (gratuit).
+1. Sur GitHub : **Settings → Pages → Build and deployment → Source : « GitHub Actions »**.
+2. Onglet **Actions** → « Déployer RAV·Dash sur GitHub Pages » → **Run workflow**
+   (ou relancer la dernière exécution en échec).
+3. L'app est alors à l'adresse **<https://brunotahiti.github.io/RAV4/>**
+   (majuscules de `RAV4` et barre finale comprises).
 
-1. Pousse ce dépôt sur GitHub (déjà fait si tu lis ceci depuis une Pull Request).
-2. Sur GitHub : **Settings → Pages → Build and deployment → Source : GitHub Actions**.
-   Le workflow `.github/workflows/pages.yml` publie le site automatiquement.
-3. Ouvre l'URL fournie (ex. `https://<ton-compte>.github.io/rav4/`) **dans Chrome/Safari sur le téléphone**.
-4. Autorise la **localisation** quand c'est demandé.
-5. Menu du navigateur → **« Ajouter à l'écran d'accueil »**. L'app s'ouvre ensuite en plein écran.
+Tant que l'étape 1 n'est pas faite, le déploiement échoue et l'adresse répond « 404 ».
+Ensuite, chaque modification poussée sur le dépôt est publiée automatiquement, et les
+téléphones reçoivent la mise à jour au lancement suivant.
 
-> Astuce : branche le téléphone en charge sur les longs trajets, et active la rotation
-> automatique pour profiter du mode paysage.
+## Installation sur le téléphone
 
-### Test local (sur ordinateur)
+- **Android (Chrome)** : ouvrir l'adresse, menu ⋮ → **Ajouter à l'écran d'accueil** → **Installer**.
+- **iPhone (Safari)** : ouvrir l'adresse, bouton **Partager** → **Sur l'écran d'accueil**.
+
+Lancer ensuite l'app depuis son icône, toucher **Démarrer**, et accepter la localisation.
+Pour essayer sans rouler : **Essayer en démonstration**.
+
+## Ce qui dépend du téléphone
+
+| | Android (Chrome) | iPhone (Safari) |
+|---|---|---|
+| Compteur GPS, trajet, météo, raccourcis | oui | oui |
+| Écran toujours allumé | oui | oui dans Safari (iOS 16.4+) ; app installée : iOS 18.4+ |
+| Plein écran | oui | seulement en installant l'app sur l'écran d'accueil |
+| Bip d'alerte | oui | oui, sauf téléphone en mode silencieux (le compteur rouge reste visible) |
+| Données moteur OBD-II | oui | **non** : Safari et Chrome sur iPhone n'ont pas accès au Bluetooth |
+
+Autres limites à connaître :
+
+- **L'app ne mesure que lorsqu'elle est à l'écran.** Quand on passe sur Waze ou Maps, le
+  téléphone met la page en pause : au retour, la distance de l'interruption est estimée en
+  ligne droite (donc un peu sous-évaluée). Sur Android, l'écran partagé permet de garder les deux.
+- La vitesse GPS est en général plus juste que celle du compteur de la voiture (qui surestime
+  de quelques km/h), mais elle a une seconde de retard et se perd dans les tunnels.
+- La consommation est **estimée** à partir du débit d'air mesuré par le moteur : c'est un ordre
+  de grandeur, pas une mesure. Sur une hybride, elle tombe à 0 quand le moteur thermique s'arrête.
+
+## Données moteur : quel adaptateur ?
+
+Il faut un adaptateur OBD-II **ELM327 en Bluetooth LE** (aussi noté « BLE » ou « Bluetooth 4.0 »).
+Les adaptateurs Bluetooth « classique » (souvent les moins chers, notés « Bluetooth 2.0 »,
+« Android uniquement ») et les adaptateurs Wi-Fi ne sont **pas** utilisables depuis une page web.
+
+1. Brancher l'adaptateur sur la prise OBD-II (sous le tableau de bord, côté conducteur) et mettre le contact.
+2. Dans l'app : **Moteur → Connecter l'adaptateur**, choisir l'adaptateur dans la liste.
+   Il n'y a pas d'appairage à faire dans les réglages Bluetooth du téléphone.
+
+Le code reconnaît les services Bluetooth des adaptateurs les plus répandus (dont ceux des
+Vgate iCar Pro et des clones « OBDII » courants). **Rien n'a encore été essayé sur un vrai
+adaptateur ni sur le RAV4** : tout est validé avec un simulateur (voir Tests). Le premier essai
+réel dira si ton adaptateur est reconnu ; s'il ne l'est pas, son nom et le message affiché
+suffiront pour corriger.
+
+L'app ne fait que **lire**. La seule action qui écrit dans le véhicule est l'effacement des
+codes défaut, demandé explicitement et confirmé. Ne pas manipuler le téléphone en roulant.
+
+## Vie privée
+
+Réglages, trajets, adresses et numéros restent dans le téléphone (stockage local du navigateur).
+Une seule chose sort : pour la météo et les heures de lever/coucher du soleil, la position
+**arrondie à environ 1 km** est envoyée au service [Open-Meteo](https://open-meteo.com/)
+(sans compte ni identifiant), au plus toutes les 20 minutes. Aucune statistique, aucun traceur.
+
+## Pour modifier l'app
+
+| Fichier | Rôle |
+|---|---|
+| `index.html`, `app.css` | structure et apparence |
+| `app.js` | GPS, trajet, alerte, météo, thème, réglages, raccourcis |
+| `obd.js` | dialogue avec l'adaptateur ELM327 (Web Bluetooth) |
+| `sw.js`, `manifest.webmanifest`, `icons/` | installation et fonctionnement hors connexion |
+| `tests/` | tests automatiques |
+
+Pour essayer en local : `python3 -m http.server 8000` puis ouvrir <http://localhost:8000>.
+
+Numéro de version : il figure dans `app.js` **et** `sw.js` (`VERSION`), à changer ensemble.
+L'arrivée des mises à jour sur les téléphones ne dépend pas de ce numéro : le déploiement
+inscrit l'identifiant du commit dans `sw.js` à chaque publication.
+
+## Tests
+
 ```bash
-python3 -m http.server 8899
-# puis ouvre http://localhost:8899/  (localhost compte comme contexte sécurisé)
+node tests/run.js
 ```
 
----
+Les tests ouvrent l'app dans Chromium (via [Playwright](https://playwright.dev/), à installer)
+avec un faux GPS et un faux adaptateur ELM327 qui reproduit les pièges du vrai : réponses de
+plusieurs calculateurs, réponses longues découpées, « NO DATA », réponses en retard, liaison
+coupée. Ils couvrent le calcul de vitesse et de trajet, l'alerte, le thème, les raccourcis,
+la connexion OBD et les codes défaut, le fonctionnement hors connexion et la mise en page sur
+six tailles d'écran. `node tests/run.js obd` ne lance que les tests dont le nom contient « obd ».
 
-## 🖥️ « Je veux ça sur l'écran intégré du RAV4 »
+Ce que les tests ne remplacent pas : un essai sur un vrai téléphone, avec un vrai adaptateur,
+dans la voiture.
 
-C'est la question importante, et la réponse honnête :
+## Sources
 
-- L'écran du RAV4 (unité **Denso-Ten**, Linux fermé) n'exécute que le **logiciel signé Toyota**.
-  On ne peut **pas** y installer une app maison sans casser une protection du véhicule
-  (risque de brique, perte de garantie, sécurité routière).
-- **Android Auto / CarPlay** ne projettent sur cet écran que des **apps validées** par Google/Apple —
-  un tableau de bord perso n'y apparaît pas.
-- La **seule** voie pour mettre ton propre logiciel sur un écran intégré est de **remplacer l'unité**
-  par un **autoradio Android aftermarket** (format adapté au RAV4) : il tourne sous Android,
-  on y installe cette app comme sur un téléphone. Voir `docs/ECRAN-RAV4.md`.
-
-En attendant, le téléphone sur le support donne 90 % du résultat, tout de suite et sans risque.
-
----
-
-## 🔧 OBD-II (données moteur)
-
-La vue **Moteur** lit les données du véhicule via **Web Bluetooth**.
-
-- Il faut un **adaptateur ELM327 *BLE*** (Bluetooth Low Energy) — ex. *Veepeak OBDCheck BLE*,
-  *Vgate iCar Pro BLE 4.0*. Les adaptateurs **Bluetooth classique (SPP)** ne marchent **pas**
-  dans un navigateur (Web Bluetooth ne parle qu'en BLE).
-- **Android + Chrome/Edge uniquement.** Web Bluetooth **n'existe pas sur iPhone/Safari** —
-  l'onglet affiche alors un message et l'OBD est indisponible sur iOS.
-- Branche l'adaptateur sur la prise OBD (sous le volant), mets le contact, puis **Moteur → Connecter**.
-- L'effacement des codes défaut est protégé par confirmation (à ne faire qu'après réparation).
-
-## 🛠️ Personnalisation
-
-- **Lanceurs** : modifie les liens `href` dans `index.html` (section *Lanceurs*).
-- **Pleine échelle du compteur** : `SPEEDO_MAX_KMH` dans `app.js`.
-- **Couleurs / thèmes** : variables CSS en haut de `app.css`.
-
-## ⚠️ Sécurité
-
-Règle tout **à l'arrêt**. Cet outil est une aide à l'affichage ; le compteur GPS peut
-différer de celui du véhicule et dépend de la qualité du signal. Respecte le code de la route.
+- Météo et éphémérides : [Open-Meteo](https://open-meteo.com/) (données sous licence CC BY 4.0).
+- Projets consultés pour le dialogue OBD-II par Web Bluetooth : `ahrazzle/core-dashboard`,
+  `PaulJulius/obdscope`, `aleksejhalimonenko/auris-obd2`.
