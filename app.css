@@ -165,6 +165,36 @@ body[data-size="xl"] .speed-val{font-size:clamp(84px,26vh,210px);}
 .launch-note{color:var(--txt-dim);font-size:13px;margin-top:16px;text-align:center;line-height:1.6;}
 .launch-note code{background:var(--panel);padding:2px 6px;border-radius:6px;}
 
+/* ---------- Vue moteur (OBD-II) ---------- */
+.obd-connect{max-width:460px;margin:4vh auto 0;text-align:center;}
+.obd-ill{font-size:64px;}
+.obd-connect h2{margin:.3em 0;font-size:24px;}
+.obd-connect p{color:var(--txt-dim);line-height:1.6;font-size:15px;}
+.obd-connect .gate-btn{margin-top:18px;}
+.obd-status{font-size:14px;margin-top:14px;min-height:1.2em;}
+.obd-warn{color:#ffb020;font-size:13px;margin-top:8px;}
+
+.obd-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;}
+.obd-badge{color:var(--accent2);font-size:14px;font-weight:600;}
+.rpm-wrap{position:relative;width:min(44vh,320px);aspect-ratio:1/1;margin:0 auto 14px;}
+#rpm-arc{stroke:var(--accent2);}
+.rpm-wrap .speed-val{font-size:clamp(50px,13vh,110px);}
+
+.obd-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:10px;}
+@media(min-width:620px){.obd-grid{grid-template-columns:repeat(4,1fr);}}
+.obd-cell{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:14px;}
+.oc-l{font-size:12px;color:var(--txt-dim);text-transform:uppercase;letter-spacing:.5px;}
+.oc-v{font-size:26px;font-weight:700;margin-top:4px;font-variant-numeric:tabular-nums;}
+.oc-u{font-size:13px;color:var(--txt-dim);font-weight:600;margin-left:4px;}
+
+.dtc-box{margin-top:16px;background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:16px;}
+.dtc-head{display:flex;align-items:center;justify-content:space-between;font-size:15px;font-weight:600;}
+.mini-btn{padding:8px 16px;border-radius:10px;border:1px solid var(--line);background:var(--panel2);color:var(--txt);font-weight:600;cursor:pointer;}
+.dtc-list{margin-top:12px;color:var(--txt-dim);font-size:14px;line-height:1.8;}
+.dtc-code{display:inline-block;background:var(--panel2);border:1px solid var(--warn);color:var(--txt);
+  padding:4px 10px;border-radius:8px;margin:3px;font-family:monospace;font-weight:700;}
+.dtc-ok{color:var(--accent2);font-weight:600;}
+
 /* ---------- Panneau réglages ---------- */
 .sheet{position:fixed;inset:0;z-index:40;background:rgba(0,0,0,.5);display:flex;align-items:flex-end;}
 .sheet[hidden]{display:none;}

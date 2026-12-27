@@ -340,10 +340,91 @@ function boot(){
   // Lanceurs : masquer tel:/sms: vides pour éviter page morte si pas de numéro
   // (laissés tels quels : l'utilisateur les personnalise dans le code)
 
+  // --- OBD-II (données moteur) ---
+  setupObd();
+
   // Service worker (installable / hors-ligne)
   if ('serviceWorker' in navigator){
     navigator.serviceWorker.register('sw.js').catch(()=>{});
   }
+}
+
+/* ------------------------------------------------------------- OBD-II */
+const RPM_MAX = 7000;
+function setupObd(){
+  if (typeof OBD === 'undefined') return;
+
+  // Disponibilité (iPhone/Safari : Web Bluetooth absent)
+  if (!OBD.available){
+    $('obd-warn').textContent = '⚠️ Web Bluetooth n\'est pas disponible sur cet appareil '
+      + '(iPhone/Safari non compatibles). Utilise Chrome sur Android.';
+    $('obd-connect-btn').disabled = true;
+    $('obd-connect-btn').style.opacity = .5;
+  }
+
+  const show = (live) => { $('obd-disconnected').hidden = live; $('obd-live').hidden = !live; };
+
+  $('obd-connect-btn').addEventListener('click', async () => {
+    try {
+      $('obd-status').textContent = 'Connexion…';
+      await OBD.connect();            // geste utilisateur requis
+      OBD.startPolling();
+    } catch(e){
+      $('obd-status').textContent = '❌ ' + (e.message || 'Échec de connexion');
+    }
+  });
+  $('obd-disconnect-btn').addEventListener('click', () => OBD.disconnect());
+
+  OBD.on('status', ({state, msg}) => {
+    $('obd-status').textContent = msg;
+    if (state === 'connected'){ show(true); $('obd-badge').textContent = '● connecté'; }
+    else if (state === 'disconnected'){ show(false); OBD.stopPolling?.(); }
+  });
+
+  OBD.on('data', (d) => {
+    if (typeof d.rpm === 'number'){
+      $('rpm-val').textContent = Math.round(d.rpm);
+      const arc = $('rpm-arc');
+      const frac = clamp(d.rpm / RPM_MAX, 0, 1);
+      arc.style.strokeDashoffset = ARC_LEN * (1 - frac);
+      arc.style.stroke = d.rpm > 5500 ? 'var(--warn)' : d.rpm > 3800 ? 'var(--accent)' : 'var(--accent2)';
+    }
+    const set = (id, v, dec=0) => { if (typeof v === 'number') $(id).textContent = v.toFixed(dec); };
+    set('o-coolant', d.coolant);
+    set('o-load', d.load);
+    set('o-throttle', d.throttle);
+    set('o-fuel', d.fuelLvl);
+    set('o-intake', d.intake);
+    set('o-volt', d.volt, 1);
+    set('o-speed', d.speed);
+    if (typeof d.lp100 === 'number') $('o-lp100').textContent = d.lp100.toFixed(1);
+    else if (d.fuelLph) $('o-lp100').textContent = '—';
+  });
+
+  // Codes défaut
+  $('dtc-read').addEventListener('click', async () => {
+    if (!OBD.connected){ toast('Connecte d\'abord l\'adaptateur'); return; }
+    $('dtc-list').textContent = 'Lecture…';
+    try {
+      const codes = await OBD.readDTC();
+      if (!codes.length){
+        $('dtc-list').innerHTML = '<span class="dtc-ok">✓ Aucun code défaut enregistré.</span>';
+        $('dtc-clear').hidden = true;
+      } else {
+        $('dtc-list').innerHTML = codes.map(c => `<span class="dtc-code">${c}</span>`).join('');
+        $('dtc-clear').hidden = false;
+      }
+    } catch(e){ $('dtc-list').textContent = '❌ Lecture impossible : ' + (e.message||''); }
+  });
+  $('dtc-clear').addEventListener('click', async () => {
+    // confirm() est fiable ici (page servie, pas dans un cadre sandbox)
+    if (!confirm('Effacer les codes défaut et éteindre le voyant moteur ?\n\nÀ ne faire qu\'après avoir traité la panne : cela efface aussi les données de diagnostic.')) return;
+    try {
+      const ok = await OBD.clearDTC();
+      toast(ok ? 'Codes effacés' : 'Échec de l\'effacement');
+      if (ok){ $('dtc-list').textContent = 'Effacé. Relance « Lire » pour vérifier.'; $('dtc-clear').hidden = true; }
+    } catch(e){ toast('Erreur : ' + (e.message||'')); }
+  });
 }
 
 /* Écran d'accueil : clic requis pour permissions (GPS, wake lock, plein écran) */

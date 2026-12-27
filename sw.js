@@ -1,11 +1,12 @@
 /* RAV·Dash — service worker : coque hors-ligne.
    L'interface fonctionne sans réseau ; seule la météo nécessite une connexion. */
-const CACHE = 'ravdash-v1';
+const CACHE = 'ravdash-v2';
 const ASSETS = [
   './',
   './index.html',
   './app.css',
   './app.js',
+  './obd.js',
   './manifest.webmanifest',
   './icons/icon.svg'
 ];

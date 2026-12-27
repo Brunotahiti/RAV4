@@ -54,6 +54,7 @@
   <nav class="tabs">
     <button class="tab is-active" data-go="drive">Conduite</button>
     <button class="tab" data-go="trip">Trajet</button>
+    <button class="tab" data-go="engine">Moteur</button>
     <button class="tab" data-go="launch">Lanceurs</button>
   </nav>
 
@@ -116,6 +117,58 @@
         </div>
       </div>
       <button id="t-reset" class="wide-btn danger">Réinitialiser le trajet</button>
+    </section>
+
+    <!-- ====== VUE MOTEUR (OBD-II) ====== -->
+    <section class="view view-engine" data-view="engine" hidden>
+
+      <div id="obd-disconnected" class="obd-connect">
+        <div class="obd-ill">🔌</div>
+        <h2>Données moteur en direct</h2>
+        <p>Branche un adaptateur <strong>OBD-II Bluetooth BLE</strong> sur la prise sous le volant,
+           puis connecte-le ici pour lire régime, température, conso et codes défaut.</p>
+        <button id="obd-connect-btn" class="gate-btn">Connecter l'adaptateur OBD-II</button>
+        <p id="obd-status" class="obd-status">—</p>
+        <p class="obd-warn" id="obd-warn"></p>
+      </div>
+
+      <div id="obd-live" hidden>
+        <div class="obd-head">
+          <span id="obd-badge" class="obd-badge">● connecté</span>
+          <button id="obd-disconnect-btn" class="icon-btn" title="Déconnecter">⏏</button>
+        </div>
+
+        <div class="rpm-wrap">
+          <svg viewBox="0 0 200 200" class="speedo-svg" aria-hidden="true">
+            <circle class="sp-track" cx="100" cy="100" r="88"/>
+            <circle class="sp-arc" cx="100" cy="100" r="88" id="rpm-arc"/>
+          </svg>
+          <div class="speedo-core">
+            <div id="rpm-val" class="speed-val">0</div>
+            <div class="speed-unit">tr/min</div>
+          </div>
+        </div>
+
+        <div class="obd-grid">
+          <div class="obd-cell"><div class="oc-l">Température moteur</div><div class="oc-v"><span id="o-coolant">—</span><span class="oc-u">°C</span></div></div>
+          <div class="obd-cell"><div class="oc-l">Charge moteur</div><div class="oc-v"><span id="o-load">—</span><span class="oc-u">%</span></div></div>
+          <div class="obd-cell"><div class="oc-l">Accélérateur</div><div class="oc-v"><span id="o-throttle">—</span><span class="oc-u">%</span></div></div>
+          <div class="obd-cell"><div class="oc-l">Conso instantanée</div><div class="oc-v"><span id="o-lp100">—</span><span class="oc-u">L/100</span></div></div>
+          <div class="obd-cell"><div class="oc-l">Carburant</div><div class="oc-v"><span id="o-fuel">—</span><span class="oc-u">%</span></div></div>
+          <div class="obd-cell"><div class="oc-l">Air admission</div><div class="oc-v"><span id="o-intake">—</span><span class="oc-u">°C</span></div></div>
+          <div class="obd-cell"><div class="oc-l">Tension batterie</div><div class="oc-v"><span id="o-volt">—</span><span class="oc-u">V</span></div></div>
+          <div class="obd-cell"><div class="oc-l">Vitesse (OBD)</div><div class="oc-v"><span id="o-speed">—</span><span class="oc-u">km/h</span></div></div>
+        </div>
+
+        <div class="dtc-box">
+          <div class="dtc-head">
+            <span>Codes défaut (voyant moteur)</span>
+            <button id="dtc-read" class="mini-btn">Lire</button>
+          </div>
+          <div id="dtc-list" class="dtc-list">Appuie sur « Lire » pour vérifier.</div>
+          <button id="dtc-clear" class="wide-btn danger" hidden>Effacer les codes &amp; éteindre le voyant</button>
+        </div>
+      </div>
     </section>
 
     <!-- ====== VUE LANCEURS ====== -->
@@ -195,6 +248,7 @@
 
   <div id="toast" class="toast" hidden></div>
 
+  <script src="obd.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

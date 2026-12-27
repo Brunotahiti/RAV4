@@ -15,6 +15,7 @@ comme une vraie app, même utilisable hors-ligne pour l'affichage.
 |-----|---------|
 | **Conduite** | Compteur de vitesse GPS (grand), arc de vitesse coloré, cap/boussole, altitude, météo locale |
 | **Trajet** | Distance parcourue, durée, vitesse moyenne, vitesse max, temps roulé — mémorisés |
+| **Moteur** | Données en direct via dongle **OBD-II Bluetooth** : régime, température, charge, accélérateur, conso instantanée, carburant, tension batterie, **lecture/effacement des codes défaut** |
 | **Lanceurs** | Raccourcis Maps, Waze, Spotify, YT Music, Téléphone, SMS, Radio, Météo |
 
 - 🌙 **Thème jour/nuit automatique** (selon le lever/coucher du soleil réel de ta position)
@@ -64,6 +65,18 @@ C'est la question importante, et la réponse honnête :
 En attendant, le téléphone sur le support donne 90 % du résultat, tout de suite et sans risque.
 
 ---
+
+## 🔧 OBD-II (données moteur)
+
+La vue **Moteur** lit les données du véhicule via **Web Bluetooth**.
+
+- Il faut un **adaptateur ELM327 *BLE*** (Bluetooth Low Energy) — ex. *Veepeak OBDCheck BLE*,
+  *Vgate iCar Pro BLE 4.0*. Les adaptateurs **Bluetooth classique (SPP)** ne marchent **pas**
+  dans un navigateur (Web Bluetooth ne parle qu'en BLE).
+- **Android + Chrome/Edge uniquement.** Web Bluetooth **n'existe pas sur iPhone/Safari** —
+  l'onglet affiche alors un message et l'OBD est indisponible sur iOS.
+- Branche l'adaptateur sur la prise OBD (sous le volant), mets le contact, puis **Moteur → Connecter**.
+- L'effacement des codes défaut est protégé par confirmation (à ne faire qu'après réparation).
 
 ## 🛠️ Personnalisation
 
