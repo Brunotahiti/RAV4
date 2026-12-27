@@ -35,6 +35,14 @@
     dropNext: 0,                       // nombre de commandes laissées sans réponse (test d'expiration)
     lateMs: 0,                         // si > 0 : la prochaine réponse arrive avec ce retard, une seule fois
     failConnect: false,
+    connectMs: 0,                      // durée de l'établissement de la liaison Bluetooth
+    dropOnDiscovery: false,            // la liaison retombe juste après la connexion, pendant la recherche des services
+    ignoreE0: false,                   // clone qui refuse ATE0 : l'écho reste actif
+    clearReply: '',                    // '78+44' : « en cours » puis confirmation ; '78' : « en cours » seulement
+    busy03: 0,                         // nombre de fois où le calculateur moteur répond « occupé » (7F 03 78) au mode 03
+    mode07: '',                        // 'canerror' | 'truncated' | 'unsupported' : réponse au mode 07
+    interleave: false,                 // sans en-têtes : le second calculateur répond au milieu d'une réponse longue
+    rawFor: {},                        // réponse brute imposée pour une commande, ex. { '03': '7E8 03 7F 03 21' }
     /* --- journal --- */
     log: [],                           // commandes reçues
     writes: 0,
@@ -125,7 +133,7 @@
       }
       if (a === 'D') { elm._echo = true; elm._spaces = true; elm._headers = false; return 'OK'; }
       if (a === 'I') return 'ELM327 v1.5';
-      if (a === 'E0') { elm._echo = false; return 'OK'; }
+      if (a === 'E0') { if (elm.ignoreE0) return '?'; elm._echo = false; return 'OK'; }
       if (a === 'E1') { elm._echo = true; return 'OK'; }
       if (a === 'L0') { elm._lf = false; return 'OK'; }
       if (a === 'L1') { elm._lf = true; return 'OK'; }
@@ -140,6 +148,7 @@
       return '?';
     }
     if (!/^[0-9A-F]+$/.test(cmd)) return '?';
+    if (elm.rawFor[cmd] != null) return elm.rawFor[cmd];
     const mode = parseInt(cmd.slice(0, 2), 16);
     const prefix = elm._searched ? '' : 'SEARCHING...\r';
     elm._searched = true;
@@ -160,6 +169,12 @@
       }
       return prefix + lines.join('\r');
     }
+    if (mode === 0x07 && elm.mode07 === 'canerror') return prefix + 'CAN ERROR';
+    if (mode === 0x07 && elm.mode07 === 'unsupported') return prefix + frame('7E8', [0x7F, 0x07, 0x11]).join('\r');
+    if (mode === 0x03 && elm.busy03 > 0) {
+      elm.busy03--;
+      return prefix + [...frame('7E8', [0x7F, 0x03, 0x78]), ...(elm.multiEcu ? frame('7EA', [0x43, 0x00]) : [])].join('\r');
+    }
     if (mode === 0x03 || mode === 0x07 || mode === 0x0A) {
       const sid = mode + 0x40;
       const codes = mode === 0x0A ? elm.permanentDtcs : elm.cleared ? [] : mode === 0x07 ? elm.pendingDtcs : elm.dtcs;
@@ -167,10 +182,18 @@
       const bytes = codes.flatMap(dtcBytes);
       const payload = elm.canProtocol ? [sid, codes.length, ...bytes] : [sid, ...bytes, ...Array(Math.max(0, 6 - bytes.length)).fill(0)];
       const lines = frame('7E8', payload);
-      if (elm.multiEcu) lines.push(...frame('7EA', elm.canProtocol ? [sid, 0x00] : [sid, 0, 0, 0, 0, 0, 0]));
+      if (mode === 0x07 && elm.mode07 === 'truncated' && lines.length > 1) lines.length = 1;
+      if (elm.multiEcu) {
+        const second = frame('7EA', elm.canProtocol ? [sid, 0x00] : [sid, 0, 0, 0, 0, 0, 0]);
+        if (elm.interleave && lines.length > 2) lines.splice(2, 0, ...second); else lines.push(...second);
+      }
       return prefix + lines.join('\r');
     }
     if (mode === 0x04) {
+      if (elm.clearReply) {
+        elm.cleared = true;
+        return prefix + [...frame('7E8', [0x7F, 0x04, 0x78]), ...(elm.clearReply === '78+44' ? frame('7E8', [0x44]) : [])].join('\r');
+      }
       if (elm.refuseClear) return prefix + [...frame('7E8', [0x7F, 0x04, 0x22]), ...(elm.multiEcu ? frame('7EA', [0x44]) : [])].join('\r');
       elm.cleared = true;
       return prefix + frame('7E8', [0x44]).join('\r');
@@ -261,24 +284,36 @@
       connected: false,
       async connect() {
         if (elm.failConnect) throw new Error('Connection attempt failed.');
+        if (elm.connectMs > 0) {
+          // Comme le vrai Web Bluetooth : disconnect() annule une connexion en cours.
+          await new Promise((resolve, reject) => {
+            const timer = setTimeout(() => { this._abort = null; resolve(); }, elm.connectMs);
+            this._abort = () => { clearTimeout(timer); this._abort = null; const e = new Error('Connection aborted.'); e.name = 'AbortError'; reject(e); };
+          });
+        }
         this.connected = true; elm.connected = true;
+        if (elm.dropOnDiscovery) setTimeout(() => this.disconnect(), 5);
         // Comme le vrai Web Bluetooth : seuls les services déclarés à requestDevice sont accessibles.
         const o = elm.requestOptions || {};
         const allowed = new Set([...(o.optionalServices || []), ...((o.filters || []).flatMap((f) => f.services || []))]);
         return {
           connected: true,
           async getPrimaryService(u) {
+            if (elm.dropOnDiscovery) await new Promise((r) => setTimeout(r, 10));
+            if (!device.gatt.connected) { const e = new Error('GATT Server is disconnected.'); e.name = 'NetworkError'; throw e; }
             if (!allowed.has(u)) { const e = new Error('Origin is not allowed to access the service.'); e.name = 'SecurityError'; throw e; }
             if (u !== elm.profile.s) throw notFound('Service');
             return makeService();
           },
           async getPrimaryServices() {
+            if (!device.gatt.connected) { const e = new Error('GATT Server is disconnected.'); e.name = 'NetworkError'; throw e; }
             if (!allowed.has(elm.profile.s)) throw notFound('Services');
             return [makeService()];
           },
         };
       },
       disconnect() {
+        if (this._abort) this._abort();
         if (!this.connected) return;
         this.connected = false; elm.connected = false;
         devListeners.forEach((fn) => fn({ target: device }));
@@ -286,6 +321,8 @@
     },
   };
   elm.unplug = () => device.gatt.disconnect();   // simule la perte de liaison
+  /* L'adaptateur se réinitialise tout seul (tension basse) : il oublie ses réglages, la liaison reste ouverte. */
+  elm.selfReset = () => { elm._echo = true; elm._spaces = true; elm._headers = false; elm._lf = true; };
 
   Object.defineProperty(navigator, 'bluetooth', {
     configurable: true,

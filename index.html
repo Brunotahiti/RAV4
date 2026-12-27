@@ -41,7 +41,7 @@
   </div>
 </div>
 
-<div class="app">
+<div class="app" inert>
 
   <!-- ============ BANDEAU D'ÉTAT ============ -->
   <header class="status">
@@ -49,14 +49,14 @@
     <div class="st-chips">
       <span id="chip-demo" class="chip chip-demo" hidden>DÉMO</span>
       <span id="chip-wx" class="chip" hidden><span id="wx-icon"></span><span id="wx-temp"></span></span>
-      <span id="chip-obd" class="chip chip-obd" hidden><i class="dot"></i>OBD</span>
-      <span id="chip-gps" class="chip chip-gps" data-state="wait"><i class="dot"></i><span id="gps-txt">GPS…</span></span>
+      <span id="chip-obd" class="chip chip-obd" data-state="wait" hidden><i class="dot"></i>OBD</span>
+      <button id="chip-gps" class="chip chip-gps" data-state="wait"><i class="dot"></i><span id="gps-txt">GPS…</span></button>
     </div>
   </header>
 
   <!-- ============ NAVIGATION ============ -->
   <nav class="rail" aria-label="Écrans">
-    <button class="rail-btn is-active" data-go="drive"><svg><use href="#i-drive"/></svg><span>Conduite</span></button>
+    <button class="rail-btn is-active" data-go="drive" aria-current="page"><svg><use href="#i-drive"/></svg><span>Conduite</span></button>
     <button class="rail-btn" data-go="trip"><svg><use href="#i-trip"/></svg><span>Trajet</span></button>
     <button class="rail-btn" data-go="engine"><svg><use href="#i-engine"/></svg><span>Moteur</span></button>
     <button class="rail-btn" data-go="links"><svg><use href="#i-links"/></svg><span>Raccourcis</span></button>
@@ -92,7 +92,7 @@
         <div class="tile" id="tile-wx">
           <div class="t-label">Météo</div>
           <div class="t-val"><span id="wx-big">—</span></div>
-          <div class="t-sub" id="wx-desc">en attente de position</div>
+          <div class="t-sub" id="wx-desc">en attente</div>
         </div>
         <div class="tile tile-obd" id="tile-obd" hidden>
           <div class="t-label">Moteur · tr/min</div>
@@ -106,8 +106,8 @@
     <section class="view view-trip" id="view-trip" hidden>
       <div class="trip-grid">
         <div class="cell cell-big"><div class="c-label">Distance</div><div class="c-val"><span id="t-dist">0,0</span><small id="t-dist-u">km</small></div></div>
-        <div class="cell"><div class="c-label">Temps roulé</div><div class="c-val" id="t-moving">0:00</div></div>
-        <div class="cell"><div class="c-label">Durée totale</div><div class="c-val" id="t-total">0:00</div></div>
+        <div class="cell"><div class="c-label">Temps roulé</div><div class="c-val" id="t-moving">0 min</div></div>
+        <div class="cell"><div class="c-label">Durée totale</div><div class="c-val" id="t-total">0 min</div></div>
         <div class="cell"><div class="c-label">Moyenne</div><div class="c-val"><span id="t-avg">0</span><small class="u-speed">km/h</small></div></div>
         <div class="cell"><div class="c-label">Maximum</div><div class="c-val"><span id="t-max">0</span><small class="u-speed">km/h</small></div></div>
       </div>
@@ -177,18 +177,18 @@
 </div>
 
 <!-- ============ ALERTE DE VITESSE ============ -->
-<div id="sheet-limit" class="sheet" hidden>
+<div id="sheet-limit" class="sheet" role="dialog" aria-modal="true" aria-labelledby="limit-title" hidden>
   <div class="sheet-card">
-    <div class="sheet-head"><h2>Alerte de vitesse</h2><button class="icon-btn" data-close aria-label="Fermer"><svg><use href="#i-close"/></svg></button></div>
-    <p class="muted">Le compteur passe au rouge (et sonne si le son est activé) au-dessus de la vitesse choisie.</p>
+    <div class="sheet-head"><h2 id="limit-title">Alerte de vitesse</h2><button class="icon-btn" data-close aria-label="Fermer"><svg><use href="#i-close"/></svg></button></div>
+    <p class="muted" id="limit-note">Le compteur passe au rouge (et sonne si le son est activé) quand tu dépasses la vitesse choisie.</p>
     <div class="limit-grid" id="limit-grid"></div>
   </div>
 </div>
 
 <!-- ============ RÉGLAGES ============ -->
-<div id="sheet-settings" class="sheet" hidden>
+<div id="sheet-settings" class="sheet" role="dialog" aria-modal="true" aria-labelledby="settings-title" hidden>
   <div class="sheet-card">
-    <div class="sheet-head"><h2>Réglages</h2><button class="icon-btn" data-close aria-label="Fermer"><svg><use href="#i-close"/></svg></button></div>
+    <div class="sheet-head"><h2 id="settings-title">Réglages</h2><button class="icon-btn" data-close aria-label="Fermer"><svg><use href="#i-close"/></svg></button></div>
 
     <h3 class="sec-title">Affichage</h3>
     <div class="row"><span>Unité</span><div class="seg" data-cfg="unit"><button data-val="kmh">km/h</button><button data-val="mph">mph</button></div></div>
@@ -221,12 +221,12 @@
       <div>Écran maintenu allumé : <span id="set-wake">—</span></div>
       <div>Version : <span id="set-ver">—</span></div>
     </div>
-    <p class="muted small">Tes réglages et trajets restent sur ce téléphone. Seule la position arrondie est envoyée au service météo Open-Meteo.</p>
+    <p class="muted small">Tes réglages et trajets restent sur ce téléphone. Seule ta position, arrondie au kilomètre, est envoyée au service météo Open-Meteo.</p>
   </div>
 </div>
 
 <!-- ============ CONFIRMATION ============ -->
-<div id="sheet-confirm" class="sheet sheet-center" hidden>
+<div id="sheet-confirm" class="sheet sheet-center" role="alertdialog" aria-modal="true" aria-labelledby="confirm-title" aria-describedby="confirm-text" hidden>
   <div class="sheet-card sheet-small">
     <h2 id="confirm-title">Confirmer</h2>
     <p id="confirm-text" class="muted"></p>

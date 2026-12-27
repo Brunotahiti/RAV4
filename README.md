@@ -60,7 +60,8 @@ Autres limites à connaître :
 
 - **L'app ne mesure que lorsqu'elle est à l'écran.** Quand on passe sur Waze ou Maps, le
   téléphone met la page en pause : au retour, la distance de l'interruption est estimée en
-  ligne droite (donc un peu sous-évaluée). Sur Android, l'écran partagé permet de garder les deux.
+  ligne droite (donc un peu sous-évaluée), même si le téléphone a fermé la page entre-temps.
+  Pendant ce temps, l'alerte de vitesse ne sonne pas. Sur Android, l'écran partagé permet de garder les deux.
 - La vitesse GPS est en général plus juste que celle du compteur de la voiture (qui surestime
   de quelques km/h), mais elle a une seconde de retard et se perd dans les tunnels.
 - La consommation est **estimée** à partir du débit d'air mesuré par le moteur : c'est un ordre
@@ -90,7 +91,8 @@ codes défaut, demandé explicitement et confirmé. Ne pas manipuler le téléph
 Réglages, trajets, adresses et numéros restent dans le téléphone (stockage local du navigateur).
 Une seule chose sort : pour la météo et les heures de lever/coucher du soleil, la position
 **arrondie à environ 1 km** est envoyée au service [Open-Meteo](https://open-meteo.com/)
-(sans compte ni identifiant), au plus toutes les 20 minutes. Aucune statistique, aucun traceur.
+(sans compte ni identifiant) : à chaque déplacement de plus de 10 km, sinon toutes les
+20 minutes (nouvel essai après 2 minutes si le service n'a pas répondu). Aucune statistique, aucun traceur.
 
 ## Pour modifier l'app
 
@@ -116,10 +118,10 @@ node tests/run.js
 
 Les tests ouvrent l'app dans Chromium (via [Playwright](https://playwright.dev/), à installer)
 avec un faux GPS et un faux adaptateur ELM327 qui reproduit les pièges du vrai : réponses de
-plusieurs calculateurs, réponses longues découpées, « NO DATA », réponses en retard, liaison
-coupée. Ils couvrent le calcul de vitesse et de trajet, l'alerte, le thème, les raccourcis,
+plusieurs calculateurs, réponses longues découpées ou entremêlées, « NO DATA », calculateur
+occupé, réponses en retard, liaison coupée, adaptateur qui se réinitialise. Ils couvrent le calcul de vitesse et de trajet, l'alerte, le thème, les raccourcis,
 la connexion OBD et les codes défaut, le fonctionnement hors connexion et la mise en page sur
-six tailles d'écran. `node tests/run.js obd` ne lance que les tests dont le nom contient « obd ».
+neuf tailles d'écran, avec et sans adaptateur. `node tests/run.js obd` ne lance que les tests dont le nom contient « obd ».
 
 Ce que les tests ne remplacent pas : un essai sur un vrai téléphone, avec un vrai adaptateur,
 dans la voiture.

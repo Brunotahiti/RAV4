@@ -7,7 +7,7 @@
    publication, le déploiement (.github/workflows/pages.yml) remplace BUILD
    par l'identifiant du commit. VERSION doit rester identique à celle d'app.js.
    ========================================================================== */
-const VERSION = '2.0.0';
+const VERSION = '2.1.0';
 const BUILD = 'dev';
 const CACHE = 'ravdash-' + VERSION + '-' + BUILD;
 const SHELL = ['./', 'index.html', 'app.css', 'app.js', 'obd.js', 'manifest.webmanifest',

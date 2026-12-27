@@ -140,10 +140,12 @@ test('trajet : distance, temps roulé, moyenne, maximum sans pic isolé', async 
   await page.evaluate(() => { const s = window.__drive; s.t += 1000; window.__gps.fix({ lat: s.lat, lon: s.lon, t: s.t, speed: 70, heading: 0 }); });   // pic à 252 km/h
   await drive(page, { n: 3, kmh: 72 });
   await page.click('.rail-btn[data-go="trip"]');
-  near(num(await text(page, '#t-dist')), 1.3, 0.11, 'distance (km)');
-  near(num(await text(page, '#t-avg')), 74, 4, 'vitesse moyenne');
+  // 64 intervalles d'une seconde à 72 km/h = 1 280 m : la seconde du pic est comptée à la vitesse précédente.
+  near(await page.evaluate(() => trip.dist), 1280, 20, 'distance (m)');
+  assert(await page.evaluate(() => speed.target) <= 80, 'le compteur a suivi le pic');
+  near(num(await text(page, '#t-avg')), 72, 2, 'vitesse moyenne');
   eq(clean(await text(page, '#t-max')), '72', 'vitesse maximale (le pic isolé est ignoré)');
-  assert(/^1:0\d$/.test(clean(await text(page, '#t-moving'))), 'temps roulé : ' + await text(page, '#t-moving'));
+  eq(clean(await text(page, '#t-moving')), '1min', 'temps roulé');
 });
 
 test('trajet : une position imprécise n\'ajoute pas de distance', async () => {
@@ -194,8 +196,10 @@ test('gps : signal perdu, le chiffre périmé disparaît', async () => {
   await start(page);
   await drive(page, { n: 4, kmh: 50 });
   await waitSpeed(page, 50);
+  eq(await text(page, '#heading-card'), 'N', 'cap affiché en roulant');
   await page.waitForFunction(() => document.getElementById('speed-val').textContent.trim() === '–', null, { timeout: 9000 });
   eq(await page.getAttribute('#chip-gps', 'data-state'), 'wait', 'état GPS');
+  eq(await text(page, '#heading-card'), '—', 'cap périmé effacé');
 });
 
 test('gps : localisation refusée, message clair', async () => {
@@ -297,6 +301,220 @@ test('démonstration : trajet simulé, trajet réel intact', async () => {
   await page.click('.rail-btn[data-go="trip"]');
   near(num(await text(page, '#t-dist')), 2.5, 0.01, 'trajet réel restauré');
   assert(!page.errors.length, page.errors.join(' | '));
+});
+
+
+/* ------------------------------ cas trouvés par la relecture de la version 2.0 ------------------------------ */
+test('gps : à l\'arrêt, une position qui s\'affine ne crée ni vitesse ni distance', async () => {
+  const page = await open();
+  await start(page);
+  const r = await page.evaluate(() => {
+    const t0 = Date.now() - 60000, lat = -17.55, lon = -149.56;
+    let top = 0;
+    window.__gps.fix({ lat: lat + 30 / 111320, lon, t: t0, accuracy: 35, speed: null });      // première position, 30 m à côté
+    for (let i = 1; i <= 8; i++) { window.__gps.fix({ lat, lon, t: t0 + i * 1000, accuracy: 5, speed: null }); top = Math.max(top, speed.target); }
+    return { dist: trip.dist, top, startedAt: trip.startedAt };
+  });
+  eq(r.top, 0, 'vitesse visée');
+  eq(r.dist, 0, 'distance');
+  eq(r.startedAt, 0, 'trajet démarré');
+});
+
+test('gps : à la sortie d\'un tunnel, une première position décalée ne donne pas une vitesse aberrante', async () => {
+  const page = await open();
+  await start(page);
+  await drive(page, { n: 10, kmh: 90, native: false });
+  const top = await page.evaluate(() => {
+    const s = window.__drive; let top = 0;
+    s.t += 30000; s.lat += 750 / 111320;
+    window.__gps.fix({ lat: s.lat - 30 / 111320, lon: s.lon, t: s.t, accuracy: 30, speed: null });
+    top = Math.max(top, speed.target);
+    for (let i = 0; i < 8; i++) { s.t += 1000; s.lat += 25 / 111320; window.__gps.fix({ lat: s.lat, lon: s.lon, t: s.t, accuracy: 5, speed: null }); top = Math.max(top, speed.target); }
+    return top;
+  });
+  assert(top <= 100, 'vitesse visée jusqu\'à ' + Math.round(top) + ' km/h');
+  assert(await page.evaluate(() => trip.max) <= 100, 'vitesse maximale faussée');
+  near(await page.evaluate(() => speed.target), 90, 3, 'vitesse retrouvée');
+});
+
+test('trajet : interruption, première position imprécise au retour, distance tout de même estimée', async () => {
+  const page = await open();
+  await start(page);
+  await drive(page, { n: 5, kmh: 60 });
+  await page.evaluate(() => { const s = window.__drive; s.t += 300000; s.lat += 3000 / 111320; window.__gps.fix({ lat: s.lat, lon: s.lon, t: s.t, accuracy: 60, speed: 16.67, heading: 0 }); });
+  await drive(page, { n: 3, kmh: 60 });
+  near(await page.evaluate(() => trip.dist), 3117, 60, 'distance (m)');       // 67 + 3 000 + 50
+});
+
+test('trajet : positions imprécises mais vitesse connue, la distance n\'est pas comptée deux fois', async () => {
+  const page = await open();
+  await start(page);
+  await drive(page, { n: 5, kmh: 60 });
+  await drive(page, { n: 60, kmh: 60, accuracy: 80 });                       // une minute de positions à ±80 m, vitesse fournie
+  await drive(page, { n: 3, kmh: 60 });
+  near(await page.evaluate(() => trip.dist), 67 * 16.67, 40, 'distance (m)');
+});
+
+test('trajet : un stationnement pendant une interruption ne compte pas comme du temps roulé', async () => {
+  const page = await open();
+  await start(page);
+  await drive(page, { n: 601, kmh: 60 });                                    // 10 min à 60 km/h
+  await page.evaluate(() => { const s = window.__drive; s.t += 2 * 3600000; s.lat += 60 / 111320; window.__gps.fix({ lat: s.lat, lon: s.lon, t: s.t, speed: 0, heading: 0 }); });
+  const r = await page.evaluate(() => ({ moving: trip.moving, dist: trip.dist, total: trip.total }));
+  near(r.dist, 10060, 30, 'distance (m)');
+  assert(r.moving < 10.5 * 60000, 'temps roulé : ' + Math.round(r.moving / 60000) + ' min');
+  near(r.total, 2 * 3600000 + 600000, 5000, 'durée totale');
+  await page.click('.rail-btn[data-go="trip"]');
+  near(num(await text(page, '#t-avg')), 60, 2, 'moyenne');
+});
+
+test('trajet : page rechargée pendant une interruption, la distance n\'est pas perdue', async () => {
+  const page = await open();
+  await start(page);
+  const st = await drive(page, { n: 121, kmh: 60 });                         // 2 km
+  await page.evaluate(() => window.dispatchEvent(new Event('pagehide')));
+  await page.reload();
+  await start(page);
+  await page.evaluate((st) => window.__gps.fix({ lat: st.lat + 5000 / 111320, lon: st.lon, t: st.t + 300000, speed: 16.67, heading: 0 }), st);
+  near(await page.evaluate(() => trip.dist), 7000, 80, 'distance (m)');
+});
+
+test('trajet : resté ouvert plus de 4 h sans recharger la page, il est rangé à la reprise', async () => {
+  const page = await open();
+  await start(page);
+  await drive(page, { n: 61, kmh: 72 });
+  await page.evaluate(() => { trip.lastT = Date.now() - 5 * 3600 * 1000; });
+  await drive(page, { n: 31, kmh: 72 });
+  const r = await page.evaluate(() => ({ dist: trip.dist, saved: JSON.parse(localStorage.getItem('ravdash.history')).map((t) => Math.round(t.dist)) }));
+  eq(r.saved.length, 1, 'trajets rangés');
+  near(r.saved[0], 1200, 25, 'trajet de la veille (m)');
+  near(r.dist, 600, 45, 'nouveau trajet (m)');
+});
+
+test('trajet : un essai sans rouler n\'allonge pas la durée du trajet suivant', async () => {
+  const old = Date.now() - 2 * 24 * 3600 * 1000;
+  const page = await open({ init: `localStorage.setItem('ravdash.trip', JSON.stringify({dist:0,moving:0,total:1500000,max:0,startedAt:0,lastT:${old}}));` });
+  await start(page);
+  await drive(page, { n: 20, kmh: 0 });                                      // à l'arrêt : le trajet n'a pas commencé
+  await drive(page, { n: 1, kmh: 25 });
+  await drive(page, { n: 60, kmh: 50 });
+  const r = await page.evaluate(() => ({ total: trip.total, moving: trip.moving }));
+  near(r.total, 61000, 1500, 'durée totale (ms)');
+  near(r.moving, 61000, 1500, 'temps roulé (ms)');
+});
+
+test('gps : horloge du téléphone recalée en arrière, le compteur reprend après trois positions', async () => {
+  const page = await open();
+  await start(page);
+  await drive(page, { n: 5, kmh: 72 });
+  await page.evaluate(() => { window.__drive.t -= 3600000; });
+  await drive(page, { n: 8, kmh: 72 });
+  const r = await page.evaluate(() => ({ dist: trip.dist, lastT: gps.last.t, drv: window.__drive.t }));
+  eq(r.lastT, r.drv, 'dernière position retenue');
+  near(r.dist, 180, 25, 'distance (m)');                                     // 4 intervalles avant, 5 après
+});
+
+const COUNT_BEEPS = `window.__osc = 0; (() => { const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return;
+  const make = AC.prototype.createOscillator; AC.prototype.createOscillator = function () { window.__osc++; return make.call(this); }; })();`;
+
+test('alerte de vitesse : un seul signal quand on roule au seuil, silence en arrière-plan, rappel au premier plan', async () => {
+  const page = await open({ init: COUNT_BEEPS });
+  await start(page);
+  await page.click('#limit-btn');
+  assert(/de plus de 3 km\/h/.test(await text(page, '#limit-note')), 'la tolérance n\'est pas annoncée : ' + await text(page, '#limit-note'));
+  await page.click('#limit-grid button[data-lim="50"]');
+  eq(await page.getAttribute('#limit-btn', 'aria-label'), 'Alerte de vitesse : 50 km/h. Modifier', 'libellé du bouton');
+  for (let i = 0; i < 30; i++) {                                             // 53,3 / 53,7 km/h : pile au seuil (50 + 3)
+    await page.evaluate((v) => { const s = window.__drive || (window.__drive = { lat: -17.55, lon: -149.56, t: Date.now() - 600000 });
+      s.t += 1000; s.lat += 15 / 111320; window.__gps.fix({ lat: s.lat, lon: s.lon, t: s.t, speed: v / 3.6, heading: 0 }); }, i % 2 ? 53.7 : 53.3);
+    await page.waitForTimeout(110);
+  }
+  assert(await page.locator('#speedo.is-over').count(), 'alerte absente à 54 pour 50 (+3)');
+  eq(await page.evaluate(() => window.__osc), 2, 'oscillateurs créés (2 = un double bip)');
+  // en arrière-plan : plus de rappel, même si le délai de 10 s est passé
+  await page.evaluate(() => { lastBeep = performance.now() - 20000; });
+  await setHidden(page, true);
+  await page.waitForTimeout(2300);
+  eq(await page.evaluate(() => window.__osc), 2, 'bip en arrière-plan');
+  // retour au premier plan, toujours en excès : l'alerte reprend, puis le rappel
+  await setHidden(page, false);
+  await drive(page, { n: 2, kmh: 60 });
+  await page.waitForFunction(() => window.__osc === 4, null, { timeout: 3000 });
+  await page.evaluate(() => { lastBeep = performance.now() - 20000; });
+  await page.waitForFunction(() => window.__osc === 6, null, { timeout: 3000 });
+});
+
+test('démonstration : l\'historique réel n\'est ni complété ni effacé par la démonstration', async () => {
+  const now = Date.now();
+  const tripOf = (dist, ago) => ({ dist, moving: dist * 60, total: dist * 70, max: 80, startedAt: now - ago, lastT: now - ago + dist * 70 });
+  const page = await open({ init: `if (!localStorage.getItem('ravdash.trip')) {
+    localStorage.setItem('ravdash.trip', JSON.stringify(${JSON.stringify({ dist: 2500, moving: 200000, total: 240000, max: 64, startedAt: now - 300000, lastT: now - 60000 })}));
+    localStorage.setItem('ravdash.history', JSON.stringify(${JSON.stringify([tripOf(12000, 86400000), tripOf(8000, 172800000)])})); }` });
+  await page.click('#demo-btn');
+  await page.click('.rail-btn[data-go="trip"]');
+  eq(await page.locator('#t-history .h-row').count(), 0, 'trajets réels visibles pendant la démonstration');
+  await page.waitForFunction(() => trip.dist > 150, null, { timeout: 30000 });
+  await page.click('#t-new');
+  await page.click('#confirm-yes');
+  eq(await page.locator('#t-history .h-row').count(), 1, 'trajet simulé rangé (dans la démonstration)');
+  await page.click('#t-clear');
+  await page.click('#confirm-yes');
+  await page.click('#btn-settings');
+  await page.click('.seg[data-cfg="demo"] button[data-val="off"]');
+  await page.click('#sheet-settings [data-close]');
+  eq(await page.locator('#t-history .h-row').count(), 2, 'trajets réels de retour');
+  eq(await text(page, '#heading-card'), '—', 'cap simulé resté affiché');
+  await page.click('#t-new');
+  await page.click('#confirm-yes');
+  eq(await page.evaluate(() => JSON.parse(localStorage.getItem('ravdash.history')).map((t) => Math.round(t.dist)).join(',')), '2500,12000,8000', 'historique enregistré');
+});
+
+test('météo : un relevé de plus d\'une heure n\'est plus affiché ; en panne, la tuile le dit', async () => {
+  const page = await open();
+  await start(page);
+  await drive(page, { n: 2, kmh: 30 });
+  await page.waitForFunction(() => !document.getElementById('chip-wx').hidden, null, { timeout: 4000 });
+  await page.evaluate(() => { wx.at = Date.now() - 2 * 3600000; wx.retryAt = Date.now() + 3600000; });
+  await page.waitForFunction(() => document.getElementById('chip-wx').hidden, null, { timeout: 3000 });
+  eq(await text(page, '#wx-big'), '—', 'tuile météo');
+  const down = await open({ wxFail: true });
+  await start(down);
+  await drive(down, { n: 2, kmh: 30 });
+  await down.waitForFunction(() => document.getElementById('wx-desc').textContent === 'indisponible', null, { timeout: 4000 });
+});
+
+test('raccourcis : numéro contenant « # », numéro sans chiffre', async () => {
+  const page = await open();
+  await start(page);
+  await page.click('#btn-settings');
+  await page.fill('#f-c1n', 'Masqué');
+  await page.fill('#f-c1t', '#31#87123456');
+  await page.fill('#f-c2n', 'Bureau');
+  await page.fill('#f-c2t', 'poste');
+  await page.click('#sheet-settings [data-close]');
+  await page.click('.rail-btn[data-go="links"]');
+  eq(await page.getAttribute('#call-grid a.link', 'href'), 'tel:%2331%2387123456', 'lien d\'appel');
+  eq(await page.evaluate(() => new URL(document.querySelector('#call-grid a.link').href).pathname), '%2331%2387123456', 'numéro transmis');
+  eq(await page.locator('#call-grid .link.is-empty').count(), 1, 'contact sans numéro utilisable');
+});
+
+test('accessibilité : l\'accueil et les panneaux retiennent le clavier, Échap ferme, l\'option active est annoncée', async () => {
+  const page = await open();
+  assert(await page.evaluate(() => document.querySelector('.app').inert), 'app atteignable derrière l\'écran d\'accueil');
+  await start(page);
+  assert(!(await page.evaluate(() => document.querySelector('.app').inert)), 'app restée inerte');
+  eq(await page.getAttribute('.rail-btn[data-go="drive"]', 'aria-current'), 'page', 'écran courant');
+  await page.focus('#btn-settings');
+  await page.keyboard.press('Enter');
+  assert(await page.isVisible('#sheet-settings'), 'réglages non ouverts au clavier');
+  assert(await page.evaluate(() => document.querySelector('.app').inert && !!document.activeElement.closest('#sheet-settings')), 'focus resté derrière le panneau');
+  eq(await page.getAttribute('.seg[data-cfg="unit"] button[data-val="kmh"]', 'aria-pressed'), 'true', 'option active');
+  eq(await page.getAttribute('.seg[data-cfg="unit"] button[data-val="mph"]', 'aria-pressed'), 'false', 'option inactive');
+  eq(await page.getAttribute('#sheet-settings', 'role'), 'dialog', 'rôle du panneau');
+  await page.keyboard.press('Escape');
+  assert(await page.locator('#sheet-settings').isHidden(), 'Échap ne ferme pas');
+  eq(await page.evaluate(() => document.activeElement.id), 'btn-settings', 'focus rendu');
+  eq(await page.evaluate(() => document.getElementById('chip-gps').tagName), 'BUTTON', 'indicateur GPS');
 });
 
 /* ------------------------------ OBD-II ------------------------------ */
@@ -563,6 +781,7 @@ test('obd : effacement refusé par le véhicule, pas de faux succès', async () 
   await page.click('#dtc-clear');
   await page.click('#confirm-yes');
   await page.waitForFunction(() => /refuse/.test(document.getElementById('toast').textContent), null, { timeout: 8000 });
+  await page.waitForFunction(() => document.querySelectorAll('.dtc-code').length === 2, null, { timeout: 15000 });   // relecture automatique
   eq((await page.locator('.dtc-code').allTextContents()).join(','), 'P0133,P0301', 'codes toujours affichés');
 });
 
@@ -600,6 +819,179 @@ test('obd : une donnée qui ne répond plus s\'efface au lieu de rester figée',
   await page.evaluate(() => { window.__elm.supported = window.__elm.supported.filter((p) => p !== 0x05); });
   await waitCell(page, 'o-coolant', '^—$', 15000);
   await waitCell(page, 'rpm-val', '^1850$');
+});
+
+
+test('obd : effacement « en cours » (7F 04 78) puis confirmé, ce n\'est pas un refus', async () => {
+  for (const reply of ['78+44', '78']) {
+    const page = await open();
+    await obdConnect(page, `window.__elm.clearReply = '${reply}';`);
+    await page.click('#dtc-read');
+    await page.waitForSelector('.dtc-code');
+    await page.click('#dtc-clear');
+    await page.click('#confirm-yes');
+    await page.waitForSelector('.dtc-ok', { timeout: 20000 });                // la relecture montre qu'il n'y a plus de code
+    assert(!/refus|impossible/i.test(await text(page, '#toast')), reply + ' : annoncé comme un refus : ' + await text(page, '#toast'));
+    await page.ctx.close();
+  }
+});
+
+test('obd : calculateur « occupé » à la lecture des codes : nouvel essai, jamais « aucun code »', async () => {
+  const page = await open();
+  await obdConnect(page, () => { window.__elm.busy03 = 1; });
+  await page.click('#dtc-read');
+  await page.waitForSelector('.dtc-code', { timeout: 15000 });
+  eq((await page.locator('.dtc-code').allTextContents()).join(','), 'P0133,P0301', 'codes lus au second essai');
+  await page.evaluate(() => { window.__elm.busy03 = 99; });
+  await page.click('#dtc-read');
+  await page.waitForFunction(() => /Lecture impossible/.test(document.getElementById('dtc-list').textContent), null, { timeout: 25000 });
+  eq(await page.locator('.dtc-ok').count(), 0, 'faux « aucun code »');
+});
+
+test('obd : réponse abîmée ou calculateur qui refuse, jamais « aucun code »', async () => {
+  const page = await open();
+  await obdConnect(page);
+  for (const raw of ['7E8 04 43 01 01 33 <DATA ERROR\r7EA 02 43 00', '7EA 02 43 00\rBUFFER FULL', '7E8 21 01 33 03 01 00 00 00\r7EA 02 43 00', '7E8 03 7F 03 21\r7EA 02 43 00', '7E8 03 7F 03 31\r7EA 02 43 00']) {
+    await page.evaluate((raw) => { window.__elm.rawFor['03'] = raw; }, raw);
+    await page.click('#dtc-read');
+    await page.waitForFunction(() => !/en cours/.test(document.getElementById('dtc-list').textContent), null, { timeout: 25000 });
+    assert(/Lecture impossible/.test(await text(page, '#dtc-list')), raw.replace(/\r/g, ' / ') + ' → ' + await text(page, '#dtc-list'));
+  }
+});
+
+test('obd : codes en attente illisibles : signalé, pas de « aucun code » ; mode absent : pas d\'alerte', async () => {
+  const page = await open();
+  await obdConnect(page, () => { Object.assign(window.__elm, { dtcs: [], mode07: 'canerror' }); });
+  await page.click('#dtc-read');
+  await page.waitForSelector('.dtc-warn', { timeout: 15000 });
+  eq(await page.locator('.dtc-ok').count(), 0, 'faux « aucun code »');
+  assert(/en attente/.test(await text(page, '.dtc-warn')), 'message : ' + await text(page, '.dtc-warn'));
+  await page.evaluate(() => { window.__elm.mode07 = 'unsupported'; });
+  await page.click('#dtc-read');
+  await page.waitForSelector('.dtc-ok', { timeout: 15000 });
+  eq(await page.locator('.dtc-warn').count(), 0, 'alerte pour un mode simplement absent');
+});
+
+test('obd : adaptateur qui ne répond plus, liaison ouverte : la vitesse périmée ne revient pas au compteur', async () => {
+  const page = await open();
+  await obdConnect(page);
+  await page.click('.rail-btn[data-go="drive"]');
+  await waitSpeed(page, 62);
+  await page.evaluate(() => { window.__elm.dropNext = 1e9; window.__elm.car.speed = 0; });
+  await page.waitForFunction(() => document.getElementById('speed-val').textContent.trim() === '–', null, { timeout: 12000 });
+  const seen = await page.evaluate(() => new Promise((resolve) => {
+    const out = new Set(), sp = document.getElementById('speed-val'), rpm = document.getElementById('d-rpm');
+    const t = setInterval(() => out.add(sp.textContent.trim() + '|' + rpm.textContent.trim()), 100);
+    setTimeout(() => { clearInterval(t); resolve([...out]); }, 26000);
+  }));
+  eq(seen.join(' '), '–|—', 'valeurs vues pendant 26 s');
+  eq(await page.getAttribute('#chip-obd', 'data-state'), 'wait', 'voyant OBD');
+});
+
+test('obd : contact coupé, voyant orange et cases grisées ; contact remis, voyant vert', async () => {
+  const page = await open();
+  await obdConnect(page);
+  await waitCell(page, 'o-coolant', '^88$');
+  eq(await page.getAttribute('#chip-obd', 'data-state'), 'ok', 'voyant en marche');
+  await page.evaluate(() => { window.__elm.ignitionOff = true; });
+  await page.waitForFunction(() => document.getElementById('chip-obd').dataset.state === 'wait', null, { timeout: 15000 });
+  await page.waitForFunction(() => document.querySelectorAll('.eng-grid .cell.is-na').length === 8, null, { timeout: 30000 });
+  await page.evaluate(() => { window.__elm.ignitionOff = false; });
+  await page.waitForFunction(() => document.getElementById('chip-obd').dataset.state === 'ok', null, { timeout: 15000 });
+});
+
+test('obd : sans identifiants, le second calculateur répond au milieu d\'une réponse longue', async () => {
+  const page = await open();
+  await obdConnect(page, () => { Object.assign(window.__elm, { noHeaders: true, interleave: true, dtcs: ['P0133', 'P0301', 'C1201', 'U0100', 'B1421'] }); });
+  await page.click('#dtc-read');
+  await page.waitForFunction(() => document.querySelectorAll('.dtc-code').length === 5, null, { timeout: 15000 });
+  eq((await page.locator('.dtc-code').allTextContents()).join(','), 'P0133,P0301,C1201,U0100,B1421', 'cinq codes');
+});
+
+test('obd : écho impossible à couper, contact coupé : pas de fausse connexion', async () => {
+  const page = await open();
+  await page.evaluate(() => { Object.assign(window.__elm, { ignoreE0: true, ignitionOff: true }); });
+  await start(page);
+  await page.click('.rail-btn[data-go="engine"]');
+  await page.click('#obd-connect');
+  await page.waitForFunction(() => /contact/i.test(document.getElementById('obd-status').textContent), null, { timeout: 40000 });
+  eq(await page.evaluate(() => OBD.state), 'off', 'état');
+  // contact mis : avec l'écho, les valeurs et les codes sont lus correctement
+  await page.evaluate(() => { window.__elm.ignitionOff = false; });
+  await page.click('#obd-connect');
+  await page.waitForFunction(() => !document.getElementById('obd-on').hidden, null, { timeout: 15000 });
+  await waitCell(page, 'rpm-val', '^1850$');
+  await page.click('#dtc-read');
+  await page.waitForSelector('.dtc-code', { timeout: 15000 });
+  eq((await page.locator('.dtc-code').allTextContents()).join(','), 'P0133,P0301', 'codes');
+});
+
+test('obd : adaptateur qui se réinitialise en route, les réglages sont refaits', async () => {
+  const page = await open();
+  await obdConnect(page);
+  await waitCell(page, 'rpm-val', '^1850$');
+  await page.evaluate(() => { window.__elm.selfReset(); window.__elm.car.rpm = 2300; });
+  await waitCell(page, 'rpm-val', '^2300$', 20000);
+  assert((await page.evaluate(() => window.__elm.log.filter((c) => c === 'ATZ').length)) >= 2, 'adaptateur non réinitialisé');
+});
+
+test('obd : appareil Bluetooth qui n\'est pas un adaptateur ELM327, message rapide et juste', async () => {
+  const page = await open();
+  await page.evaluate(() => { window.__elm.dropNext = 1e9; });
+  await start(page);
+  await page.click('.rail-btn[data-go="engine"]');
+  await page.click('#obd-connect');
+  await page.waitForFunction(() => /ne répond pas comme un adaptateur/.test(document.getElementById('obd-status').textContent), null, { timeout: 15000 });
+  assert(await page.isEnabled('#obd-connect'), 'bouton resté bloqué');
+});
+
+test('obd : déconnexion pendant l\'établissement de la liaison, rien ne reste bloqué', async () => {
+  const page = await open();
+  await page.evaluate(() => { window.__elm.connectMs = 1500; });
+  await start(page);
+  await page.click('.rail-btn[data-go="engine"]');
+  await page.click('#obd-connect');
+  await page.waitForTimeout(300);
+  await page.evaluate(() => OBD.disconnect());
+  await page.waitForTimeout(3000);
+  eq(await page.evaluate(() => OBD.state), 'off', 'état');
+  assert(await page.isEnabled('#obd-connect'), 'bouton resté bloqué');
+  eq(await page.evaluate(() => window.__elm.connected), false, 'liaison laissée ouverte');
+  assert(!(await page.evaluate(() => window.__elm.log.length)), 'commandes envoyées après la déconnexion');
+});
+
+test('obd : liaison coupée pendant la recherche des services, message juste', async () => {
+  const page = await open();
+  await page.evaluate(() => { window.__elm.dropOnDiscovery = true; });
+  await start(page);
+  await page.click('.rail-btn[data-go="engine"]');
+  await page.click('#obd-connect');
+  await page.waitForFunction(() => document.getElementById('obd-status').textContent.length > 0 && OBD.state === 'off', null, { timeout: 15000 });
+  assert(/coupée/.test(await text(page, '#obd-status')), 'message : ' + await text(page, '#obd-status'));
+});
+
+test('obd : le calculateur moteur manque dans une réponse, la valeur ne bascule pas sur un autre', async () => {
+  const page = await open();
+  await obdConnect(page);
+  await waitCell(page, 'rpm-val', '^1850$');
+  await page.evaluate(() => { window.__elm.rawFor['010C'] = '7EA 04 41 0C 00 00'; });
+  const seen = await page.evaluate(() => new Promise((resolve) => {
+    const out = new Set(); const el = document.getElementById('rpm-val');
+    const t = setInterval(() => out.add(el.textContent.replace(/[^0-9—]/g, '')), 20);
+    setTimeout(() => { clearInterval(t); resolve([...out]); }, 1200);
+  }));
+  assert(!seen.includes('0'), 'régime du mauvais calculateur affiché : ' + seen.join(','));
+  await page.evaluate(() => { delete window.__elm.rawFor['010C']; });
+  await waitCell(page, 'rpm-val', '^1850$');
+});
+
+test('obd : après déconnexion, aucune valeur de la session précédente ne subsiste', async () => {
+  const page = await open();
+  await obdConnect(page);
+  await waitCell(page, 'rpm-val', '^1850$');
+  await page.click('#obd-disconnect');
+  await page.waitForFunction(() => document.getElementById('obd-on').hidden);
+  eq(await page.evaluate(() => Object.keys(OBD.values).length), 0, 'valeurs conservées');
 });
 
 for (const prof of [
@@ -666,17 +1058,18 @@ test('mise à jour : une nouvelle publication arrive au lancement suivant, malgr
     await page.goto(url);
     await page.waitForFunction(() => navigator.serviceWorker.controller !== null, null, { timeout: 10000 });
     await page.reload();
-    eq(await text(page, '#set-ver'), '2.0.0', 'version de départ');
+    const ver = /const VERSION = '([^']+)'/.exec(fs.readFileSync(path.join(ROOT, 'app.js'), 'utf8'))[1];
+    eq(await text(page, '#set-ver'), ver, 'version de départ');
     // nouvelle publication : le code change, et le déploiement inscrit un nouvel identifiant dans sw.js
-    edit('app.js', "const VERSION = '2.0.0';", "const VERSION = '2.0.1';");
+    edit('app.js', `const VERSION = '${ver}';`, "const VERSION = '9.9.9';");
     edit('sw.js', "const BUILD = 'dev';", "const BUILD = 'abc1234';");
     await page.reload();                                               // lancement 1 : l'ancienne version s'affiche, la nouvelle s'installe
-    await until(async () => (await page.evaluate(() => caches.keys())).join() === 'ravdash-2.0.0-abc1234', 'nouvelle version installée, ancienne supprimée');
+    await until(async () => (await page.evaluate(() => caches.keys())).join() === 'ravdash-' + ver + '-abc1234', 'nouvelle version installée, ancienne supprimée');
     assert(/Mise à jour/.test(await text(page, '#toast')), 'mise à jour non annoncée');
     await page.close();                                                // lancement 2 (app rouverte) : la nouvelle version
     const again = await ctx.newPage();
     await again.goto(url);
-    eq(await text(again, '#set-ver'), '2.0.1', 'version après mise à jour');
+    eq(await text(again, '#set-ver'), '9.9.9', 'version après mise à jour');
   } finally { await ctx.close(); server.close(); fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -685,6 +1078,99 @@ const SCREENS = [
   { name: 'telephone-portrait', width: 390, height: 844 }, { name: 'petit-portrait', width: 360, height: 640 },
   { name: 'autoradio-1024x600', width: 1024, height: 600 }, { name: 'tablette', width: 1180, height: 820 },
 ];
+/* Sans adaptateur OBD (le cas de la plupart des trajets), avec historique, météo et message à l'écran. */
+const SCREENS_PLAIN = [
+  { name: 'petit-portrait', width: 360, height: 640 }, { name: 'tres-petit-portrait', width: 320, height: 568 },
+  { name: 'telephone-portrait', width: 390, height: 844 }, { name: 'telephone-paysage', width: 844, height: 390 },
+  { name: 'paysage-bas', width: 800, height: 360 }, { name: 'paysage-tres-bas', width: 800, height: 280 },
+];
+for (const vp of SCREENS_PLAIN) {
+  test(`mise en page sans OBD ${vp.name} (${vp.width}×${vp.height})`, async () => {
+    const now = Date.now();
+    const old = (dist, ago) => ({ dist, moving: dist * 60, total: dist * 70, max: 118, startedAt: now - ago, lastT: now - ago + dist * 70 });
+    for (const theme of ['night', 'day']) {
+      const page = await open({ viewport: { width: vp.width, height: vp.height }, init: `
+        localStorage.setItem('ravdash.cfg', JSON.stringify({theme:'${theme}', limit:110, home:'12 rue des Fleurs, Papeete', c1n:'Maman', c1t:'+68987123456'}));
+        localStorage.setItem('ravdash.history', JSON.stringify(${JSON.stringify([old(123400, 86400000), old(8200, 3 * 86400000)])}));` });
+      await start(page);
+      await drive(page, { n: 70, kmh: 128 });
+      await waitSpeed(page, 128);
+      await page.waitForFunction(() => document.getElementById('wx-big').textContent.trim() !== '—', null, { timeout: 4000 });
+      await page.evaluate(() => toast('Position approximative : autorise la « position exacte » pour ce site dans les réglages de localisation du téléphone.', 60000));
+      await page.waitForTimeout(350);
+      const issues = [];
+      const add = (view, list) => list.forEach((x) => issues.push(`${theme}/${view} : ${x}`));
+      add('conduite', await page.evaluate(() => {
+        const r = (el) => el.getBoundingClientRect(), out = [];
+        const hit = (a, b) => !(a.right <= b.left + 0.5 || a.left >= b.right - 0.5 || a.bottom <= b.top + 0.5 || a.top >= b.bottom - 0.5);
+        document.querySelectorAll('.drive-side .tile:not([hidden]) .t-val, .drive-side .tile:not([hidden]) .t-sub, .drive-side .tile:not([hidden]) .t-label').forEach((el) => {
+          if (el.scrollWidth > el.clientWidth + 1) out.push('texte coupé : « ' + el.textContent.trim() + ' »');
+        });
+        const kids = [...document.querySelectorAll('.status > *, .st-chips > .chip:not([hidden])')].filter((el) => !el.classList.contains('st-chips') && r(el).width);
+        kids.forEach((a, i) => kids.slice(i + 1).forEach((b) => { if (hit(r(a), r(b))) out.push('bandeau : « ' + a.textContent.trim() + ' » chevauche « ' + b.textContent.trim() + ' »'); }));
+        const clock = document.getElementById('clock');
+        if (clock.scrollWidth > clock.clientWidth + 1 || r(clock).right > innerWidth) out.push('heure coupée');
+        document.querySelectorAll('.rail-btn').forEach((b) => { const x = r(b); if (x.bottom > innerHeight + 0.5 || x.right > innerWidth + 0.5 || x.height < 44 || x.width < 44) out.push('bouton « ' + b.textContent.trim() + ' » hors écran ou trop petit'); });
+        const t = r(document.getElementById('toast'));
+        if (t.left < 0 || t.right > innerWidth || t.top < 0 || t.bottom > innerHeight) out.push('message hors écran');
+        if (hit(t, r(document.getElementById('speed-val')))) out.push('le message recouvre la vitesse');
+        return out;
+      }));
+      await page.evaluate(() => { document.getElementById('toast').hidden = true; });
+      await page.click('.rail-btn[data-go="trip"]');
+      await page.waitForTimeout(250);
+      add('trajet', await page.evaluate(() => {
+        const r = (el) => el.getBoundingClientRect(), out = [];
+        document.querySelectorAll('#t-history .h-row').forEach((row) => {
+          const cells = [...row.children];
+          cells.forEach((el) => { if (el.scrollWidth > el.clientWidth + 1) out.push('historique coupé : « ' + el.textContent.trim() + ' »'); });
+          cells.forEach((a, i) => cells.slice(i + 1).forEach((b) => { const x = r(a), y = r(b);
+            if (!(x.right <= y.left + 0.5 || x.left >= y.right - 0.5 || x.bottom <= y.top + 0.5 || x.top >= y.bottom - 0.5)) out.push('historique : textes superposés'); }));
+        });
+        if (!document.querySelectorAll('#t-history .h-row').length) out.push('historique absent');
+        return out;
+      }));
+      if (SHOTS) await page.screenshot({ path: path.join(SHOTS, `sans-obd-${vp.name}-${theme}-trajet.png`) });
+      await page.click('.rail-btn[data-go="links"]');
+      await page.waitForTimeout(250);
+      add('raccourcis', await page.evaluate(() => {
+        const out = [];
+        document.querySelectorAll('.link .l-txt').forEach((el) => {
+          const name = [...el.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join('').trim();
+          if (el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1) out.push('raccourci coupé : « ' + name + ' »');
+        });
+        const v = document.querySelector('.view:not([hidden])');
+        if (v.scrollWidth > v.clientWidth + 1) out.push('défilement horizontal');
+        return out;
+      }));
+      if (SHOTS) await page.screenshot({ path: path.join(SHOTS, `sans-obd-${vp.name}-${theme}-raccourcis.png`) });
+      await page.click('#btn-settings');
+      await page.waitForTimeout(250);
+      add('réglages', await page.evaluate(() => {
+        const r = (el) => el.getBoundingClientRect(), out = [];
+        const card = r(document.querySelector('#sheet-settings .sheet-card'));
+        document.querySelectorAll('#sheet-settings .row').forEach((row) => {
+          const label = row.querySelector(':scope > span'), ctl = row.querySelector(':scope > .seg, :scope > .btn-small');
+          if (ctl && (r(ctl).right > card.right + 0.5 || r(ctl).left < card.left - 0.5)) out.push('réglage hors du panneau : « ' + (label ? label.textContent.trim() : '') + ' »');
+          if (label && ctl && r(label).width < 60 && r(label).top < r(ctl).bottom && r(label).bottom > r(ctl).top) out.push('libellé écrasé : « ' + label.textContent.trim() + ' »');
+          row.querySelectorAll('.seg button').forEach((b) => { if (r(b).width < 44 || r(b).height < 44) out.push('option trop petite : « ' + b.textContent.trim() + ' »'); });
+        });
+        if (document.documentElement.scrollWidth > innerWidth) out.push('la page déborde');
+        return out;
+      }));
+      if (SHOTS) await page.screenshot({ path: path.join(SHOTS, `sans-obd-${vp.name}-${theme}-reglages.png`) });
+      await page.click('#sheet-settings [data-close]');
+      await page.click('.rail-btn[data-go="drive"]');
+      await page.evaluate(() => toast('Position approximative : autorise la « position exacte » pour ce site dans les réglages de localisation du téléphone.', 60000));
+      await page.waitForTimeout(300);
+      if (SHOTS) await page.screenshot({ path: path.join(SHOTS, `sans-obd-${vp.name}-${theme}-conduite.png`) });
+      assert(!issues.length, [...new Set(issues)].join(' ; '));
+      assert(!page.errors.length, page.errors.join(' | '));
+      await page.ctx.close();
+    }
+  });
+}
+
 for (const vp of SCREENS) {
   test(`mise en page ${vp.name} (${vp.width}×${vp.height})`, async () => {
     for (const theme of ['night', 'day']) {

@@ -6,7 +6,7 @@
    ========================================================================== */
 'use strict';
 
-const VERSION = '2.0.0';
+const VERSION = '2.1.0';
 
 let started = false;                 // devient vrai quand l'utilisateur a touché « Démarrer »
 
@@ -27,10 +27,10 @@ function haversine(a, b) {
   return 2 * R * Math.asin(Math.min(1, Math.sqrt(h)));
 }
 
+/* Durée lisible d'un coup d'œil, la même partout : « 12 min », « 1 h 05 ». */
 function fmtDuration(ms) {
-  const s = Math.max(0, Math.floor(ms / 1000));
-  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60);
-  return h ? `${h} h ${String(m).padStart(2, '0')}` : `${m}:${String(s % 60).padStart(2, '0')}`;
+  const min = Math.floor(Math.max(0, ms) / 60000);
+  return min < 60 ? `${min} min` : `${Math.floor(min / 60)} h ${String(min % 60).padStart(2, '0')}`;
 }
 
 let toastTimer = 0;
@@ -78,15 +78,24 @@ const validTrip = (t) => t && ['dist', 'moving', 'total', 'max', 'startedAt', 'l
 let trip = newTrip();
 let history = [];
 let demoOn = false;
-let realTrip = null;                 // trajet réel mis de côté pendant la démonstration
+let realTrip = null, realHistory = null;   // trajet et historique réels mis de côté pendant la démonstration
+const TRIP_IDLE_MS = 4 * 3600 * 1000;      // un trajet laissé plus longtemps est rangé tout seul
 
 function loadTrip() {
   const t = store.get('ravdash.trip', null);
   trip = validTrip(t) ? { ...newTrip(), ...t } : newTrip();
   const h = store.get('ravdash.history', []);
   history = Array.isArray(h) ? h.filter(validTrip).slice(0, 30) : [];
-  // Trajet resté ouvert depuis plus de 4 h : on l'archive et on repart de zéro.
-  if (trip.dist > 0 && trip.lastT && Date.now() - trip.lastT > 4 * 3600 * 1000) archiveTrip();
+  expireTrip();
+}
+/* Trajet resté sans nouvelle position depuis plus de 4 h : on le range et on repart de zéro.
+   Vérifié au lancement, au retour au premier plan et à chaque position (l'app peut rester
+   en mémoire d'un jour sur l'autre). */
+function expireTrip() {
+  if (demoOn || !trip.lastT || Date.now() - trip.lastT <= TRIP_IDLE_MS) return;
+  archiveTrip();
+  renderTrip();
+  if (!$('view-trip').hidden) renderHistory();
 }
 let lastSave = 0;
 function saveTrip(force) {
@@ -95,6 +104,10 @@ function saveTrip(force) {
   if (!force && now - lastSave < 5000) return;
   lastSave = now;
   store.set('ravdash.trip', trip);
+  // Dernière position fiable du trajet en cours : si le téléphone ferme la page pendant qu'on
+  // est sur une autre app, la distance parcourue entre-temps pourra quand même être estimée.
+  const a = gps.anchor;
+  store.set('ravdash.pos', trip.dist > 0 && a ? { lat: a.lat, lon: a.lon, t: a.t } : null);
 }
 function archiveTrip() {
   if (trip.dist >= 100) {
@@ -103,6 +116,7 @@ function archiveTrip() {
     if (!demoOn) store.set('ravdash.history', history);
   }
   trip = newTrip();
+  gps.anchor = null; gps.unc = 0; gps.gap = 0;                       // le nouveau trajet part de la prochaine position
   saveTrip(true);
 }
 
@@ -117,8 +131,7 @@ function renderTrip() {
   $('t-max').textContent = fr(speedOut(trip.max));
   $('d-dist').textContent = fr(d, d < 100 ? 1 : 0);
   $('d-dist-u').textContent = distUnit();
-  const min = Math.floor(trip.moving / 60000);
-  $('d-time').textContent = min < 60 ? `${min} min` : `${Math.floor(min / 60)} h ${String(min % 60).padStart(2, '0')}`;
+  $('d-time').textContent = fmtDuration(trip.moving);
   document.querySelectorAll('.u-speed').forEach((el) => { el.textContent = speedUnit(); });
 }
 
@@ -141,7 +154,10 @@ function renderHistory() {
 /* ------------------------------------------------------------------ GPS */
 const GOOD_ACC = 35;                 // précision (m) en dessous de laquelle une position est fiable
 const gps = { watch: null, last: null, trail: [], prevKmh: null, recent: [], lastSpeedAt: 0, lastFixAt: 0,
-  live: false, rejects: 0, streak: 0, coarseTold: false, state: 'wait' };
+  live: false, rejects: 0, streak: 0, old: 0, coarseTold: false, state: 'wait',
+  anchor: null,                      // dernière position fiable, avec la distance du trajet à cet instant
+  unc: 0,                            // secondes écoulées depuis l'ancre sans distance comptée
+  gap: 0 };                          // dont : secondes d'interruption (pas de position du tout)
 const speed = { target: 0, shown: 0, known: false, drawn: null, src: 'gps', obdAt: 0 };
 
 function setGps(state, text) {
@@ -150,15 +166,29 @@ function setGps(state, text) {
   $('gps-txt').textContent = text;
 }
 
+function resetTrack() {
+  gps.last = null; gps.trail = []; gps.prevKmh = null; gps.recent = []; gps.rejects = 0; gps.streak = 0; gps.old = 0;
+  gps.anchor = null; gps.unc = 0; gps.gap = 0;
+}
+function clearHeading() { $('heading-card').textContent = '—'; $('heading-deg').textContent = ''; }
+
 function onFix(pos) {
   const c = pos && pos.coords;
   if (!c || !Number.isFinite(c.latitude) || !Number.isFinite(c.longitude)) return;
+  expireTrip();
   let t = Number(pos.timestamp);
   if (!Number.isFinite(t) || t <= 0) t = Date.now();
   const acc = Number.isFinite(c.accuracy) ? c.accuracy : 9999;
   const fix = { lat: c.latitude, lon: c.longitude, t, acc };
-  const prev = gps.last;
-  if (prev && t <= prev.t) return;                                   // doublon ou position plus ancienne
+  let prev = gps.last;
+  if (prev && t === prev.t) return;                                  // doublon
+  if (prev && t < prev.t) {
+    // Position plus ancienne : ignorée. Trois de suite : l'horloge du téléphone a été recalée
+    // en arrière, on repart de cette position.
+    if (++gps.old < 3) return;
+    resetTrack(); prev = null;
+  }
+  gps.old = 0;
   const dt = prev ? (t - prev.t) / 1000 : 0;
   const good = acc <= GOOD_ACC;
 
@@ -167,44 +197,63 @@ function onFix(pos) {
   const native = Number.isFinite(c.speed) && c.speed >= 0 ? c.speed * 3.6 : null;
   let kmh = native;
   if (kmh == null && good) {
+    if (!gps.trail.some((f) => t - f.t <= 4000)) { gps.streak = 0; gps.recent = []; }   // après une coupure, on repart de zéro
     gps.trail = gps.trail.filter((f) => t - f.t <= 4000);
-    let ref = gps.trail[0];
+    const first = gps.trail[0];
+    let ref = first;
     for (const f of gps.trail) if (t - f.t >= 1500) ref = f;      // la plus récente vieille d'au moins 1,5 s
     if (ref && t - ref.t >= 800) {
       // Déplacement net sur toute la fenêtre (jusqu'à 4 s) : s'il reste dans le bruit du GPS, on est
-      // à l'arrêt. Il faut deux mesures de suite pour repartir. Contrepartie : sans vitesse fournie
-      // par le GPS, on lit 0 en dessous d'environ 6 km/h.
-      const moving = haversine(gps.trail[0], fix) >= Math.max(6, acc * 0.5);
+      // à l'arrêt. Quand la précision vient de changer (la position « s'affine »), le décalage peut
+      // atteindre la précision entière. Il faut deux mesures de suite pour repartir. Contrepartie :
+      // sans vitesse fournie par le GPS, on lit 0 en dessous d'environ 6 km/h.
+      const worst = Math.max(first.acc, acc);
+      const moving = haversine(first, fix) >= Math.max(6, Math.abs(first.acc - acc) > 8 ? worst : worst * 0.5);
       gps.streak = moving ? gps.streak + 1 : 0;
-      if (gps.streak >= 2) kmh = (haversine(ref, fix) / ((t - ref.t) / 1000)) * 3.6;
+      if (gps.streak >= 2) kmh = Math.abs(ref.acc - acc) > 8 ? null : (haversine(ref, fix) / ((t - ref.t) / 1000)) * 3.6;
       else if (gps.streak === 0) kmh = 0;                            // (1 : peut-être un départ, on attend la mesure suivante)
     }
   }
+  gps.trail = gps.trail.filter((f) => t - f.t <= 4000);
   if (good) gps.trail.push(fix);
   if (kmh != null) kmh = kmh < 1.5 ? 0 : Math.min(kmh, 300);
-  // Vitesse calculée qui bondit d'un coup (saut de position) : on l'écarte, deux fois de suite au plus.
-  if (native == null && kmh != null && gps.prevKmh != null && kmh - gps.prevKmh > 45 * Math.max(1, dt) && gps.rejects < 2) {
-    gps.rejects++; kmh = null;
+  // Vitesse qui bondit d'un coup (saut de position, mesure aberrante) : on l'écarte, deux fois de
+  // suite au plus, et on compte la distance de cette seconde à la vitesse précédente.
+  let held = null;
+  if (kmh != null && gps.prevKmh != null && kmh - gps.prevKmh > 45 * Math.max(1, dt) && gps.rejects < 2) {
+    gps.rejects++; held = gps.prevKmh; kmh = null;
   } else if (kmh != null) gps.rejects = 0;
+  const v = kmh != null ? kmh : held;                                // vitesse retenue pour la distance
 
   /* Trajet */
   if (prev && dt > 0) {
     if (dt <= 10) {
-      trip.total += dt * 1000;
-      if (kmh != null && kmh >= 2) {
-        const mean = gps.prevKmh != null ? (gps.prevKmh + kmh) / 2 : kmh;
+      if (v != null && v >= 2) {
+        const mean = gps.prevKmh != null ? (gps.prevKmh + v) / 2 : v;
         trip.dist += (mean / 3.6) * dt;
         trip.moving += dt * 1000;
         if (!trip.startedAt) trip.startedAt = Date.now() - dt * 1000;
       }
-    } else if (dt <= 4 * 3600 && good && prev.acc <= GOOD_ACC) {
-      // Interruption (tunnel, app en arrière-plan) : distance estimée en ligne droite.
-      const d = haversine(prev, fix);
-      if (d >= 50 && (d / dt) * 3.6 <= 200) {
-        trip.dist += d; trip.total += dt * 1000; trip.moving += dt * 1000;
-        if (!trip.startedAt) trip.startedAt = Date.now() - dt * 1000;
+      if (trip.startedAt) trip.total += dt * 1000;
+      if (v == null) gps.unc += dt;
+    } else { gps.unc += dt; gps.gap += dt; }
+  }
+  if (good) {
+    /* Interruption (tunnel, app en arrière-plan, positions inutilisables) : à la première position
+       fiable qui suit, la distance est estimée en ligne droite depuis la dernière position fiable,
+       moins ce qui a déjà été compté entre-temps. Le temps roulé est borné à une allure plausible
+       (30 km/h au moins) pour qu'un stationnement ne compte pas comme du roulage. */
+    const a = gps.anchor;
+    if (a && gps.unc > 10 && t - a.t <= TRIP_IDLE_MS) {
+      const line = haversine(a, fix), d = line - (trip.dist - a.dist);
+      if (d >= 50 && (line / ((t - a.t) / 1000)) * 3.6 <= 200) {
+        trip.dist += d;
+        trip.moving += Math.min(gps.unc, d / 8.3) * 1000;
+        if (!trip.startedAt) trip.startedAt = Date.now() - gps.unc * 1000;
       }
+      if (trip.startedAt) trip.total += gps.gap * 1000;
     }
+    gps.anchor = { lat: fix.lat, lon: fix.lon, t, dist: trip.dist }; gps.unc = 0; gps.gap = 0;
   }
   if (kmh != null) {
     gps.recent.push(kmh);
@@ -247,12 +296,21 @@ function onFixError(err) {
 function startGps() {
   if (!('geolocation' in navigator)) { setGps('err', 'Pas de GPS'); return; }
   if (gps.watch != null) return;
+  if (!gps.last && trip.dist > 0) {                                  // page rechargée en cours de trajet : on reprend d'où on en était
+    const p = store.get('ravdash.pos', null);
+    if (p && [p.lat, p.lon, p.t].every(Number.isFinite) && Math.abs(Date.now() - p.t) < TRIP_IDLE_MS) {
+      gps.last = { lat: p.lat, lon: p.lon, t: p.t, acc: 5 };
+      gps.anchor = { lat: p.lat, lon: p.lon, t: p.t, dist: trip.dist };
+    }
+  }
   setGps('wait', 'Recherche GPS…');
   gps.watch = navigator.geolocation.watchPosition(onFix, onFixError, { enableHighAccuracy: true, maximumAge: 0, timeout: 20000 });
 }
 function stopGps() {
   if (gps.watch != null) { try { navigator.geolocation.clearWatch(gps.watch); } catch (e) { /* rien */ } gps.watch = null; }
-  gps.last = null; gps.trail = []; gps.prevKmh = null; gps.recent = []; gps.rejects = 0; gps.streak = 0;
+  resetTrack();
+  gps.live = false; gps.lastSpeedAt = 0;
+  clearHeading();
 }
 /* Relance l'écoute sans oublier la dernière position (pour estimer la distance de l'interruption). */
 function restartGps() {
@@ -267,6 +325,7 @@ function gpsWatchdog() {
   const now = performance.now();
   if (gps.live && now - gps.lastSpeedAt > 5000) {
     gps.live = false; gps.prevKmh = null; gps.recent = []; gps.rejects = 0;
+    clearHeading();                                                  // un cap périmé serait faux sans que rien ne le montre
     if (gps.state !== 'err') setGps('wait', 'Signal GPS perdu');
   }
   const obdLive = speed.src === 'obd' && now - speed.obdAt <= 5000;
@@ -301,21 +360,27 @@ function drawSpeed() {
     checkLimit(shown);
   }
   const frac = speed.known ? clamp(speedOut(speed.shown) / SPEEDO_MAX(), 0, 1) : 0;
-  $('sp-arc').style.strokeDashoffset = (100 * (1 - frac)).toFixed(2);
+  const arc = $('sp-arc');
+  arc.style.strokeDashoffset = (100 * (1 - frac)).toFixed(2);
+  arc.style.visibility = frac > 0 ? '' : 'hidden';
 }
 
 /* ------------------------------------------------------------------ alerte de vitesse */
 let over = false, lastBeep = 0, audio = null;
 function checkLimit(shown) {
   const lim = cfg.limit;
-  const nowOver = lim > 0 && shown != null && shown > lim + Number(cfg.tol);
+  const edge = lim + Number(cfg.tol);
+  // Une fois l'alerte lancée, elle ne s'arrête que 2 sous le seuil : pas de clignotement ni de
+  // rafale de bips quand on roule pile à la limite.
+  const nowOver = lim > 0 && shown != null && (over ? shown > edge - 2 : shown > edge);
   if (nowOver !== over) {
     over = nowOver;
     $('speedo').classList.toggle('is-over', over);
-    if (over) { beep(); lastBeep = performance.now(); }
+    if (over && (!lastBeep || performance.now() - lastBeep > 10000)) { beep(); lastBeep = performance.now(); }
   }
   const b = $('limit-btn');
   b.dataset.on = lim > 0 ? '1' : '0';
+  b.setAttribute('aria-label', lim > 0 ? `Alerte de vitesse : ${lim} ${speedUnit()}. Modifier` : 'Régler l\'alerte de vitesse');
   $('limit-val').textContent = lim > 0 ? lim : '—';
 }
 function initAudio() {
@@ -344,13 +409,16 @@ function beep() {
   } catch (e) { /* son indisponible */ }
 }
 function limitTick() {                                               // rappel sonore toutes les 10 s tant qu'on dépasse
-  if (over && performance.now() - lastBeep > 10000) { beep(); lastBeep = performance.now(); }
+  if (over && !document.hidden && speed.known && performance.now() - lastBeep > 10000) { beep(); lastBeep = performance.now(); }
 }
 function buildLimitGrid() {
   const opts = isMph() ? [20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70, 75] : [30, 40, 50, 60, 70, 80, 90, 100, 110, 120, 130];
   const g = $('limit-grid');
-  g.innerHTML = opts.map((v) => `<button data-lim="${v}" class="${cfg.limit === v ? 'is-active' : ''}">${v}</button>`).join('')
+  g.innerHTML = opts.map((v) => `<button data-lim="${v}" class="${cfg.limit === v ? 'is-active' : ''}" aria-pressed="${cfg.limit === v}">${v}</button>`).join('')
     + '<button data-lim="0" class="wide">Aucune alerte</button><button data-lim="now" class="wide">Ma vitesse actuelle</button>';
+  const tol = Number(cfg.tol);
+  $('limit-note').textContent = 'Le compteur passe au rouge (et sonne si le son est activé) quand tu dépasses la vitesse choisie'
+    + (tol > 0 ? ` de plus de ${tol} ${speedUnit()} (tolérance, modifiable dans les réglages).` : '.');
 }
 function setLimit(v) {
   cfg.limit = v; saveCfg(); speed.drawn = null; drawSpeed();
@@ -391,6 +459,7 @@ function tick() {
   limitTick();
   // Verrou d'écran repris par le système alors que l'app est restée à l'écran : on le redemande.
   if (started && d.getSeconds() % 15 === 0 && cfg.wake === 'on' && !wakeLock && 'wakeLock' in navigator) acquireWake();
+  if (wx.shown && Date.now() - wx.at > 60 * 60000) clearWeather('indisponible');   // relevé de plus d'une heure : on ne l'affiche plus
   if (demoOn) demoStep();
 }
 
@@ -404,13 +473,20 @@ const WMO = {
   80: ['🌦️', 'Averses'], 81: ['🌧️', 'Averses'], 82: ['⛈️', 'Fortes averses'], 85: ['🌨️', 'Averses de neige'], 86: ['🌨️', 'Averses de neige'],
   95: ['⛈️', 'Orage'], 96: ['⛈️', 'Orage, grêle'], 99: ['⛈️', 'Orage, grêle'],
 };
-const wx = { at: 0, retryAt: 0, busy: false, lat: null, lon: null };
+const wx = { at: 0, retryAt: 0, busy: false, lat: null, lon: null, shown: false };
+function clearWeather(why) {
+  wx.shown = false;
+  $('chip-wx').hidden = true;
+  $('wx-big').textContent = '—';
+  $('wx-desc').textContent = why;
+}
 function maybeWeather(lat, lon) {
   const now = Date.now();
   if (wx.busy || now < wx.retryAt) return;
   const moved = wx.lat == null || haversine({ lat: wx.lat, lon: wx.lon }, { lat, lon }) > 10000;
   if (!moved && now - wx.at < 20 * 60000) return;
   wx.busy = true;
+  const forDemo = demoOn;
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), 8000);
   // Position arrondie à ~1 km : suffisant pour la météo, plus discret.
@@ -419,6 +495,7 @@ function maybeWeather(lat, lon) {
   fetch(url, { signal: ctl.signal })
     .then((r) => { if (!r.ok) { if (r.status === 429) wx.retryAt = Date.now() + 15 * 60000; throw new Error('HTTP ' + r.status); } return r.json(); })
     .then((d) => {
+      if (forDemo !== demoOn) return;                                // réponse d'avant un changement de mode : sans objet
       wx.at = Date.now(); wx.lat = lat; wx.lon = lon;
       const cur = d && d.current;
       if (cur && Number.isFinite(cur.temperature_2m)) {
@@ -428,15 +505,16 @@ function maybeWeather(lat, lon) {
         $('wx-icon').textContent = icon; $('wx-temp').textContent = temp; $('chip-wx').hidden = false;
         $('wx-big').textContent = (icon ? icon + ' ' : '') + temp;
         $('wx-desc').textContent = label || '';
+        wx.shown = true;
       }
       const day = d && d.daily;
-      if (day && Array.isArray(day.sunrise) && Array.isArray(day.sunset) && day.sunset[0] > day.sunrise[0]) {
+      if (!forDemo && day && Array.isArray(day.sunrise) && Array.isArray(day.sunset) && day.sunset[0] > day.sunrise[0]) {
         sun.rise = day.sunrise[0] * 1000; sun.set = day.sunset[0] * 1000; sun.at = Date.now();
         store.set('ravdash.sun', sun);
         applyTheme();
       }
     })
-    .catch(() => { wx.retryAt = Math.max(wx.retryAt, Date.now() + 120000); })
+    .catch(() => { wx.retryAt = Math.max(wx.retryAt, Date.now() + 120000); if (!wx.shown) $('wx-desc').textContent = 'indisponible'; })
     .finally(() => { clearTimeout(timer); wx.busy = false; });
 }
 
@@ -476,12 +554,34 @@ function go(view) {
   if (!VIEWS.includes(view)) return;
   document.body.dataset.view = view;
   VIEWS.forEach((v) => { $('view-' + v).hidden = v !== view; });
-  document.querySelectorAll('.rail-btn[data-go]').forEach((b) => b.classList.toggle('is-active', b.dataset.go === view));
+  document.querySelectorAll('.rail-btn[data-go]').forEach((b) => {
+    const on = b.dataset.go === view;
+    b.classList.toggle('is-active', on);
+    if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
+  });
   if (view === 'trip') { renderTrip(); renderHistory(); }
   if (view === 'links') renderLinks();
 }
-function openSheet(id) { $(id).hidden = false; }
-function closeSheet(id) { $(id).hidden = true; }
+/* Panneaux : tant qu'un panneau est ouvert, le reste de l'app est inerte (clavier, lecteur d'écran). */
+const openers = {};
+const anySheet = () => [...document.querySelectorAll('.sheet')].some((el) => !el.hidden);
+function openSheet(id) {
+  const el = $(id);
+  if (el.hidden) openers[id] = document.activeElement;
+  el.hidden = false;
+  document.querySelector('.app').inert = true;
+  const first = el.querySelector('[data-close], button');
+  if (first) first.focus({ preventScroll: true });
+}
+function closeSheet(id) {
+  const el = $(id);
+  if (el.hidden) return;
+  el.hidden = true;
+  if (!anySheet()) document.querySelector('.app').inert = !started;
+  const back = openers[id]; openers[id] = null;
+  if (back && back.isConnected && typeof back.focus === 'function') back.focus({ preventScroll: true });
+  if (id === 'sheet-settings') renderLinks();
+}
 
 let askResolve = null;
 function ask(title, text, yesLabel) {
@@ -506,7 +606,8 @@ function navUrl(address) {
   if (cfg.nav === 'apple') return 'https://maps.apple.com/?daddr=' + q + '&dirflg=d';
   return 'https://www.google.com/maps/dir/?api=1&destination=' + q + '&travelmode=driving';
 }
-const telUrl = (n) => 'tel:' + String(n).replace(/[^\d+*#]/g, '');
+const telDigits = (n) => String(n).replace(/[^\d+*#]/g, '');
+const telUrl = (n) => 'tel:' + telDigits(n).replace(/#/g, '%23');     // « # » doit être encodé, sinon il coupe le numéro
 function linkTile(href, icon, label, sub, external) {
   const attrs = external ? ' target="_blank" rel="noopener noreferrer"' : '';
   return `<a class="link" href="${escapeHtml(href)}"${attrs}><span class="l-ico">${icon}</span>`
@@ -519,7 +620,7 @@ function renderLinks() {
   $('dest-grid').innerHTML =
       (cfg.home.trim() ? linkTile(navUrl(cfg.home.trim()), '🏠', 'Maison', cfg.home.trim(), true) : emptyTile('🏠', 'Maison'))
     + (cfg.work.trim() ? linkTile(navUrl(cfg.work.trim()), '🏢', 'Travail', cfg.work.trim(), true) : emptyTile('🏢', 'Travail'));
-  const contact = (n, t, fallback) => (t.trim() ? linkTile(telUrl(t), '📞', n.trim() || t.trim(), n.trim() ? t.trim() : '', false) : emptyTile('📞', fallback));
+  const contact = (n, t, fallback) => (telDigits(t) ? linkTile(telUrl(t), '📞', n.trim() || t.trim(), n.trim() ? t.trim() : '', false) : emptyTile('📞', fallback));
   $('call-grid').innerHTML = contact(cfg.c1n, cfg.c1t, 'Contact 1') + contact(cfg.c2n, cfg.c2t, 'Contact 2');
   $('app-grid').innerHTML = [
     ['https://www.google.com/maps', '🗺️', 'Maps'], ['https://waze.com/ul', '🚗', 'Waze'], ['https://maps.apple.com/', '🧭', 'Plans'],
@@ -534,14 +635,17 @@ const isIos = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.p
 function setCell(id, value, digits) {
   const el = $(id);
   const cell = el.closest('.cell');
-  if (typeof value === 'number' && Number.isFinite(value)) { el.textContent = fr(value, digits || 0); if (cell) cell.classList.remove('is-na'); }
-  else el.textContent = '—';
+  const ok = typeof value === 'number' && Number.isFinite(value);
+  el.textContent = ok ? fr(value, digits || 0) : '—';
+  if (cell) cell.classList.toggle('is-na', !ok);
 }
 function showEngine(d) {
   const has = (k) => typeof d[k] === 'number' && Number.isFinite(d[k]);
   $('rpm-val').textContent = has('rpm') ? fr(Math.round(d.rpm / 10) * 10) : '—';
   const arc = $('rpm-arc');
-  arc.style.strokeDashoffset = (100 * (1 - (has('rpm') ? clamp(d.rpm / RPM_MAX, 0, 1) : 0))).toFixed(2);
+  const frac = has('rpm') ? clamp(d.rpm / RPM_MAX, 0, 1) : 0;
+  arc.style.strokeDashoffset = (100 * (1 - frac)).toFixed(2);
+  arc.style.visibility = frac > 0 ? '' : 'hidden';
   arc.style.stroke = has('rpm') && d.rpm > 5500 ? 'var(--warn)' : has('rpm') && d.rpm > 4200 ? 'var(--amber)' : '';
   setCell('o-coolant', d.coolant);
   setCell('o-load', d.load);
@@ -563,6 +667,7 @@ function showEngine(d) {
 function engineUi(on, label) {
   $('obd-off').hidden = on; $('obd-on').hidden = !on;
   $('chip-obd').hidden = !on; $('tile-obd').hidden = !on;
+  $('chip-obd').dataset.state = demoOn ? 'ok' : 'wait';              // orange tant que le véhicule n'a rien répondu
   if (on) {
     $('dtc-list').className = 'dtc-list muted';
     $('dtc-list').textContent = 'Appuie sur « Lire » pour interroger le véhicule.';
@@ -593,7 +698,13 @@ function setupObd() {
     if (state === 'on') engineUi(true, msg);
     else { engineUi(false); if (state === 'off') showEngine({}); }
   });
-  OBD.on('data', (d) => { if (!demoOn) { showEngine(d); obdSpeedFallback(d); } });
+  OBD.on('data', (d) => {
+    if (demoOn) return;
+    showEngine(d); obdSpeedFallback(d);
+    // Vert seulement si le véhicule répond (la tension seule peut venir de l'adaptateur).
+    const alive = Object.keys(d).some((k) => k !== 'volt' && typeof d[k] === 'number' && Number.isFinite(d[k]));
+    $('chip-obd').dataset.state = alive ? 'ok' : 'wait';
+  });
 
   const readCodes = async () => {
     const list = $('dtc-list');
@@ -602,16 +713,19 @@ function setupObd() {
       const res = demoOn ? { stored: ['P0171'], pending: [], permanent: [] } : await OBD.readDTC();
       const permanent = res.permanent || [];
       const scope = '<div class="muted small">Seuls les codes du moteur et de la dépollution passent par cette prise : les voyants ABS, airbag, etc. demandent l\'outil d\'un garagiste.</div>';
+      // Codes en attente ou permanents que le véhicule n'a pas pu donner : on le dit, sans annoncer « aucun code ».
+      const missing = [res.pendingError && 'en attente', res.permanentError && 'permanents'].filter(Boolean);
+      const warn = missing.length ? `<div class="dtc-warn">Codes ${missing.join(' et ')} : lecture impossible. Appuie de nouveau sur « Lire ».</div>` : '';
+      const tag = (c) => `<span class="dtc-code">${escapeHtml(c)}</span>`;
+      list.className = 'dtc-list';
       if (!res.stored.length && !res.pending.length && !permanent.length) {
-        list.className = 'dtc-list';
-        list.innerHTML = '<span class="dtc-ok">Aucun code défaut moteur enregistré.</span>' + scope;
+        list.innerHTML = (missing.length ? '<span>Aucun code confirmé.</span>' : '<span class="dtc-ok">Aucun code défaut moteur enregistré.</span>') + warn + scope;
         $('dtc-clear').hidden = true;
       } else {
-        const tag = (c) => `<span class="dtc-code">${escapeHtml(c)}</span>`;
-        list.className = 'dtc-list';
         list.innerHTML = (res.stored.length ? res.stored.map(tag).join('') : '')
           + (res.pending.length ? `<div class="muted">En attente de confirmation : ${res.pending.map(tag).join('')}</div>` : '')
           + (permanent.length ? `<div class="muted">Permanents (ils ne s'effacent qu'après réparation) : ${permanent.map(tag).join('')}</div>` : '')
+          + warn
           + '<div class="muted small">Note ces codes : un garagiste ou une recherche « code + Toyota RAV4 » en donne la signification.</div>' + scope;
         $('dtc-clear').hidden = !res.stored.length && !res.pending.length;
       }
@@ -622,13 +736,16 @@ function setupObd() {
     const ok = await ask('Effacer les codes défaut ?',
       'Le voyant moteur s\'éteindra, mais la panne ne sera pas réparée, et les informations utiles au garagiste (ainsi que les autodiagnostics du véhicule) seront remises à zéro. À faire contact mis, moteur arrêté.', 'Effacer');
     if (!ok) return;
-    try {
-      const done = demoOn ? true : await OBD.clearDTC();
-      if (!done) { toast('Le véhicule n\'a pas confirmé l\'effacement.', 6000); return; }
+    if (demoOn) {
       toast('Codes effacés.');
-      if (demoOn) { $('dtc-list').className = 'dtc-list'; $('dtc-list').innerHTML = '<span class="dtc-ok">Aucun code défaut moteur enregistré.</span>'; $('dtc-clear').hidden = true; }
-      else await readCodes();                                        // relecture : vérifie que c'est bien effacé
+      $('dtc-list').className = 'dtc-list'; $('dtc-list').innerHTML = '<span class="dtc-ok">Aucun code défaut moteur enregistré.</span>'; $('dtc-clear').hidden = true;
+      return;
+    }
+    try {
+      const done = await OBD.clearDTC();
+      toast(done ? 'Codes effacés.' : 'Le véhicule n\'a pas confirmé l\'effacement : relecture des codes…', done ? 3200 : 6000);
     } catch (e) { toast('Effacement impossible : ' + (e && e.message || e) + '.', 8000); }
+    if (OBD.state === 'on') await readCodes();                       // dans tous les cas, la liste montre ce qui reste vraiment
   });
 }
 
@@ -640,6 +757,7 @@ function setDemo(on) {
     if (typeof OBD !== 'undefined' && OBD.state !== 'off') OBD.disconnect();
     stopGps();
     realTrip = trip; trip = newTrip();
+    realHistory = history; history = [];
     demoOn = true;
     demo.t = 0; demo.kmh = 0;
     engineUi(true);
@@ -647,13 +765,17 @@ function setDemo(on) {
     demoOn = false;
     stopGps();
     trip = realTrip || newTrip(); realTrip = null;
+    history = realHistory || []; realHistory = null;
     speed.known = false; speed.target = 0;
     engineUi(false); showEngine({});
+    expireTrip();
     startGps();
   }
+  // La météo affichée appartient au mode qu'on quitte (la démo se déroule à Papeete).
+  wx.at = 0; wx.lat = null; clearWeather('en attente');
   $('chip-demo').hidden = !demoOn;
   syncSegs();
-  renderTrip(); kick();
+  renderTrip(); renderHistory(); kick();
 }
 function demoStep() {                                                // appelé une fois par seconde
   demo.t++;
@@ -675,7 +797,7 @@ function demoStep() {                                                // appelé 
 
 /* ------------------------------------------------------------------ réglages : liaison avec l'interface */
 const AFTER = {
-  unit() { if (cfg.limit) { cfg.limit = 0; saveCfg(); } speed.drawn = null; drawSpeed(); renderTrip(); renderHistory(); if (typeof OBD !== 'undefined' && !demoOn) showEngine(OBD.values); },
+  unit() { if (cfg.limit) { cfg.limit = 0; saveCfg(); } speed.drawn = null; drawSpeed(); renderTrip(); renderHistory(); if (typeof OBD !== 'undefined' && !demoOn && OBD.state === 'on') showEngine(OBD.values); },
   theme: applyTheme,
   wake() { if (cfg.wake === 'on') acquireWake(); else releaseWake(); },
   beep() { if (cfg.beep === 'on') { initAudio(); beep(); } },
@@ -686,7 +808,10 @@ function syncSegs() {
   document.querySelectorAll('.seg[data-cfg]').forEach((seg) => {
     const key = seg.dataset.cfg;
     const cur = key === 'demo' ? (demoOn ? 'on' : 'off') : cfg[key];
-    seg.querySelectorAll('button').forEach((b) => b.classList.toggle('is-active', b.dataset.val === cur));
+    seg.querySelectorAll('button').forEach((b) => {
+      b.classList.toggle('is-active', b.dataset.val === cur);
+      b.setAttribute('aria-pressed', String(b.dataset.val === cur));
+    });
   });
 }
 function bindSettings() {
@@ -727,9 +852,17 @@ function boot() {
   $('btn-settings').addEventListener('click', () => { syncSegs(); openSheet('sheet-settings'); });
   document.addEventListener('click', (e) => {
     const closer = e.target.closest('[data-close]');
-    if (closer) { closer.closest('.sheet').hidden = true; renderLinks(); return; }
-    if (e.target.classList.contains('sheet') && e.target.id !== 'sheet-confirm') { e.target.hidden = true; renderLinks(); return; }
+    if (closer) { closeSheet(closer.closest('.sheet').id); return; }
+    if (e.target.classList.contains('sheet') && e.target.id !== 'sheet-confirm') { closeSheet(e.target.id); return; }
     if (e.target.closest('[data-open-settings]')) { syncSegs(); openSheet('sheet-settings'); }
+  });
+  // Touche Échap : ferme le panneau ouvert (ou quitte l'affichage tête haute).
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    if (!$('sheet-confirm').hidden) answer(false);
+    else if (!$('sheet-limit').hidden) closeSheet('sheet-limit');
+    else if (!$('sheet-settings').hidden) closeSheet('sheet-settings');
+    else if (document.body.dataset.hud) setHud(false);
   });
   $('confirm-yes').addEventListener('click', () => answer(true));
   $('confirm-no').addEventListener('click', () => answer(false));
@@ -773,15 +906,22 @@ function boot() {
   let swReg = null;
   const resume = () => {
     if (document.hidden || !started) return;
+    expireTrip();
     acquireWake();
     if (audio && audio.state === 'suspended') audio.resume().catch(() => {});
-    speed.drawn = null; kick();
+    speed.shown = speed.target; speed.drawn = null; kick();           // pas d'animation depuis une valeur d'avant la pause
     // Si le GPS ne redonne rien dans les 3 s, on relance l'écoute.
     const since = performance.now();
     setTimeout(() => { if (!document.hidden && gps.lastFixAt < since) restartGps(); }, 3000);
     if (swReg) swReg.update().catch(() => {});
   };
-  document.addEventListener('visibilitychange', () => { if (document.hidden) saveTrip(true); else resume(); });
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) { resume(); return; }
+    saveTrip(true);
+    // En arrière-plan l'écran n'est plus mis à jour : l'alerte s'arrête, et la vitesse sera relue au retour.
+    over = false; $('speedo').classList.remove('is-over');
+    speed.known = false; speed.target = 0; speed.drawn = null;
+  });
   window.addEventListener('pageshow', resume);
   window.addEventListener('pagehide', () => saveTrip(true));
   // Si le téléphone a refusé de garder l'écran allumé, on redemande au prochain toucher.
@@ -800,6 +940,7 @@ function boot() {
 function start(withDemo) {
   started = true;
   $('gate').hidden = true;
+  document.querySelector('.app').inert = false;
   initAudio();
   acquireWake();
   if (withDemo) setDemo(true); else startGps();
