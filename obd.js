@@ -69,7 +69,9 @@ const OBD = (() => {
   let source = {};                         // calculateur retenu pour chaque donnée
   let absentAt = {};                       // depuis quand ce calculateur manque dans les réponses
   let echoOff = false;                     // l'adaptateur a accepté ATE0
-  let needInit = false, lastReinit = 0;    // l'adaptateur s'est réinitialisé tout seul : réglages à refaire
+  let needInit = false, reinitAfter = 0;   // l'adaptateur s'est réinitialisé tout seul : réglages à refaire
+  let ecuCount = 1;                        // nombre de calculateurs qui répondent
+  let slowSet = false;                     // délai d'attente allongé (ATSTFF) resté en place
   let lphSmooth = null;
   const listeners = { status: [], data: [] };
   const log = [];
@@ -157,9 +159,12 @@ const OBD = (() => {
       const c = up.replace(/\s+/g, '');
       if (withHeaders) {
         const h = /^([0-9A-F]{3})((?:[0-9A-F]{2})+)$/.exec(c);
-        if (!h) continue;
+        if (!h) { if (/^[0-9A-F]+$/.test(c)) out.incomplete = true; continue; }      // ligne coupée en route
         const ecu = h[1], d = toBytes(h[2]), type = d[0] >> 4;
-        if (type === 0) out.msgs.push({ ecu, len: Infinity, bytes: d.slice(1, 1 + (d[0] & 15)) });
+        if (type === 0) {
+          if (d.length - 1 < (d[0] & 15)) out.incomplete = true;                     // moins d'octets qu'annoncé
+          out.msgs.push({ ecu, len: Infinity, bytes: d.slice(1, 1 + (d[0] & 15)) });
+        }
         else if (type === 1) { open[ecu] = { ecu, len: ((d[0] & 15) << 8) | d[1], bytes: d.slice(2) }; out.msgs.push(open[ecu]); }
         else if (type === 2 && open[ecu]) open[ecu].bytes.push(...d.slice(1));
         else if (type === 2) out.incomplete = true;    // suite d'une réponse longue dont le début manque
@@ -173,7 +178,9 @@ const OBD = (() => {
         continue;
       }
       // Ligne simple (un autre calculateur peut répondre au milieu d'une réponse longue : celle-ci reste ouverte).
-      if (/^[0-9A-F]+$/.test(c) && c.length % 2 === 0) out.msgs.push({ len: Infinity, bytes: toBytes(c) });
+      if (/^[0-9A-F]+$/.test(c)) {
+        if (c.length % 2 === 0) out.msgs.push({ len: Infinity, bytes: toBytes(c) }); else out.incomplete = true;
+      }
     }
     const whole = (x) => x.len === Infinity || x.bytes.length >= x.len;
     if (!out.msgs.every(whole)) out.incomplete = true; // une réponse longue a perdu une trame
@@ -209,8 +216,9 @@ const OBD = (() => {
 
   /* Lit un PID. Renvoie 'ok' (valeur rangée dans values), 'nodata' (le véhicule
      dit ne pas avoir cette donnée) ou 'fail' (pas de réponse exploitable).
-     Le calculateur qui a fourni la donnée la première fois est conservé : si lui seul
-     manque dans une réponse, on ne bascule pas sur la valeur d'un autre. */
+     Le calculateur moteur (le plus petit identifiant) est toujours préféré. S'il manque dans
+     une réponse, on ne bascule pas tout de suite sur la valeur d'un autre ; dès qu'il
+     répond de nouveau, c'est lui qu'on affiche. */
   async function sample(name, mine) {
     const d = PIDS[name];
     try {
@@ -219,12 +227,11 @@ const OBD = (() => {
       const ok = res.msgs.filter((b) => b[0] === 0x41 && b[1] === d.pid && b.length - 2 >= d.len)
         .sort((a, b) => String(a.ecu || '').localeCompare(String(b.ecu || '')));
       if (ok.length) {
-        let m = source[name] != null ? ok.find((b) => b.ecu === source[name]) : ok[0];
-        if (!m) {
+        const m = ok[0];
+        if (source[name] != null && String(m.ecu) > source[name]) {
           // Le calculateur retenu manque : on patiente 10 s avant d'en accepter un autre.
           if (!absentAt[name]) absentAt[name] = Date.now();
           if (Date.now() - absentAt[name] < 10000) return 'fail';
-          m = ok[0];
         }
         source[name] = m.ecu; absentAt[name] = 0;
         values[name] = d.f(m[2], m[3]); stamp[name] = Date.now(); misses[name] = 0; fails[name] = 0;
@@ -319,6 +326,9 @@ const OBD = (() => {
       if (!device.gatt.connected) throw new Error(LINK_LOST);
       throw new Error('Adaptateur trouvé, mais le véhicule ne répond pas. Mets le contact (ou démarre) puis réessaie.');
     }
+    // Écho toujours là alors que ATE0 a été accepté : cet adaptateur ne sait pas le couper.
+    // query() le retire ; il ne doit plus être pris pour le signe d'une réinitialisation.
+    if (needInit) { echoOff = false; needInit = false; }
     const proto = await readProtocol();
     // Bus CAN à identifiants courts (cas des Toyota récentes) : faire afficher l'identifiant
     // du calculateur devant chaque réponse. Si l'adaptateur ne suit pas, on revient en arrière.
@@ -334,6 +344,7 @@ const OBD = (() => {
         try { await exec('ATH0', 2000); } catch (e2) { /* rien */ }
       }
     }
+    ecuCount = Math.max(1, pidPayloads(res, 0x00).length);
     const set = new Set();
     const addMask = (base, r) => {
       let more = false;
@@ -466,11 +477,12 @@ const OBD = (() => {
     let slow = 0, silent = 0, silentSince = 0;
     while (mine === session && state === 'on') {
       // L'adaptateur s'est réinitialisé tout seul (tension basse…) : ses réglages sont à refaire.
-      if (needInit && Date.now() - lastReinit > 60000) {
-        lastReinit = Date.now();
-        try { await initElm(); } catch (e) { needInit = true; /* véhicule muet : nouvel essai dans une minute */ }
+      if (needInit && Date.now() >= reinitAfter) {
+        try { await initElm(); reinitAfter = Date.now() + 10000; }
+        catch (e) { needInit = true; reinitAfter = Date.now() + 60000; /* véhicule muet : nouvel essai dans une minute */ }
         if (mine !== session) return;
       }
+      if (slowSet) await normalWait();
       let names;
       if (silent >= 4) names = [FAST.find(supports) || 'rpm'];      // véhicule muet : une seule question, de loin en loin
       else {
@@ -501,7 +513,11 @@ const OBD = (() => {
         }
       } else {
         if (!silent) silentSince = Date.now();
-        if (++silent >= 4) { values = {}; stamp = {}; lphSmooth = null; }   // plus rien ne répond : contact coupé
+        if (++silent >= 4) {                           // plus rien ne répond : contact coupé
+          const volt = supports('volt') ? null : values.volt, at = stamp.volt;       // mesurée par l'adaptateur : reste valable
+          values = {}; stamp = {}; lphSmooth = null;
+          if (volt != null) { values.volt = volt; stamp.volt = at; }
+        }
         // Contact coupé depuis longtemps : on arrête d'interroger la voiture (inutile de tenir ses calculateurs éveillés).
         if (Date.now() - silentSince > QUIET_MS) {
           wantOpen = false; closeLink();
@@ -510,7 +526,7 @@ const OBD = (() => {
         }
       }
       // tension : repli sur la mesure de l'adaptateur si le véhicule ne la fournit pas
-      if (!supports('volt') && slow % 8 === 1) {
+      if (!supports('volt') && slow % (silent >= 4 ? 3 : 8) === 1) {
         try {
           const m = /(\d+\.\d)\s*V/i.exec(await exec('ATRV', 1500));
           if (mine !== session) return;
@@ -546,67 +562,89 @@ const OBD = (() => {
   async function patient(fn) {
     try { await exec('ATSTFF', 1500); } catch (e) { /* réglage refusé : tant pis */ }
     try { return await fn(); }
-    finally { try { await exec('ATST00', 1500); } catch (e) { /* rien */ } }
+    finally { slowSet = true; await normalWait(); }
+  }
+  async function normalWait() {
+    try { await exec('ATST00', 1500); slowSet = false; } catch (e) { /* pollLoop réessaiera */ }
   }
   const fault = (msg, extra) => Object.assign(new Error(msg), extra || {});
 
-  /* Lit les codes d'un mode (03, 07 ou 0A). « Aucun code » n'est renvoyé que si tous les
-     calculateurs qui se sont manifestés ont vraiment répondu : une réponse abîmée, coupée,
-     ou un calculateur « occupé » donnent une erreur, jamais une liste vide. */
+  /* Réponse coupée : moins d'octets que le nombre de codes annoncé (bus CAN), ou un code à moitié (autres protocoles). */
+  const cut = (b) => (isCan === true ? b.length < 2 || b.length < 2 + 2 * b[1] : isCan === false && b.length % 2 === 0);
+
+  /* Lit les codes d'un mode (03, 07 ou 0A). Renvoie { codes, refused, busy } :
+     - refused : un calculateur a refusé de répondre, busy : un calculateur est resté occupé
+       (les codes des autres sont donnés, mais la liste est peut-être incomplète).
+     Une réponse abîmée ou coupée donne une erreur, jamais une liste vide. */
   async function readCodes(cmd, sid) {
     const svc = sid - 0x40;
     for (let attempt = 0; ; attempt++) {
       const res = await patient(() => query(cmd, 6000));
       const positive = res.msgs.filter((b) => b[0] === sid);
-      if (res.incomplete || (res.msgs.length && res.error && /DATA ERROR|RX ERROR|BUFFER FULL|CAN ERROR/.test(res.error))) {
+      if (res.incomplete || positive.some(cut) || (res.msgs.length && res.error && /DATA ERROR|RX ERROR|BUFFER FULL|CAN ERROR/.test(res.error))) {
         throw fault('réponse incomplète, réessaie');
       }
       const neg = res.msgs.filter((b) => b[0] === 0x7F && b[1] === svc);
-      // 78 : « réponse en préparation » ; 21 : « occupé, répète ». Le calculateur n'a pas encore répondu.
-      const waiting = neg.filter((b) => b[2] === 0x78 || b[2] === 0x21)
-        .some((b) => b.ecu == null || !positive.some((p) => p.ecu === b.ecu));
-      if (waiting) {
-        if (attempt < 2) { await sleep(1000); continue; }
-        throw fault('un calculateur n\'a pas pu répondre, réessaie');
-      }
-      const refused = neg.filter((b) => ![0x78, 0x21, 0x11, 0x12].includes(b[2]));
-      if (refused.length) throw fault('un calculateur a refusé la lecture');
+      // 78 : « réponse en préparation » ; 21 : « occupé, répète ». Le calculateur a-t-il répondu depuis ?
+      // Sans identifiants, on compare le nombre de réponses au nombre de calculateurs connus.
+      const busy = neg.filter((b) => b[2] === 0x78 || b[2] === 0x21)
+        .some((b) => (b.ecu == null ? positive.length < ecuCount : !positive.some((p) => p.ecu === b.ecu)));
+      if (busy && attempt < 2) { await sleep(1000); continue; }
+      const codes = decodeDtcs(res, sid);
+      if (busy && !codes.length) throw fault('un calculateur n\'a pas pu répondre, réessaie');
+      const no = neg.filter((b) => b[2] !== 0x78 && b[2] !== 0x21);
       if (!positive.length) {
-        if (neg.length) throw fault('mode non pris en charge', { unsupported: true });
+        // 10, 11, 12, 31, 7F : ce calculateur ne connaît pas ce mode.
+        if (no.length) throw fault('le véhicule a refusé la lecture', { unsupported: no.every((b) => [0x10, 0x11, 0x12, 0x31, 0x7F].includes(b[2])) });
         const nodata = !!res.error && /NO DATA/.test(res.error);
-        if (nodata && isCan !== true) return [];       // anciens protocoles : pas de réponse = pas de code
+        if (nodata && isCan !== true) {
+          // Anciens protocoles : pas de réponse = pas de code, à condition que le véhicule soit bien là.
+          if (pidPayloads(await query('0100', 5000), 0x00).length) return { codes: [], refused: false, busy: false };
+        }
         if (res.error && /UNABLE|NO DATA|CAN ERROR|BUS/.test(res.error)) throw fault('le véhicule ne répond pas (contact mis ?)', { nodata });
-        throw fault('réponse illisible');
+        throw fault('réponse illisible, réessaie');
       }
-      return decodeDtcs(res, sid);
+      // 11 et 12 : mode absent de ce calculateur, qui n'a donc aucun code à donner.
+      return { codes, refused: no.some((b) => b[2] !== 0x11 && b[2] !== 0x12), busy };
     }
   }
 
-  /* Renvoie { stored, pending, permanent, pendingError, permanentError } : codes confirmés (mode 03),
-     en attente de confirmation (mode 07) et permanents (mode 0A, que l'effacement ne supprime pas).
+  /* Renvoie { stored, partial, pending, permanent, pendingError, permanentError } : codes confirmés
+     (mode 03 ; partial : un calculateur n'a pas répondu), en attente de confirmation (mode 07) et
+     permanents (mode 0A, que l'effacement ne supprime pas).
      Les modes 07 et 0A sont facultatifs : leur absence n'est pas une erreur, une lecture ratée si. */
   async function readDTC() {
     if (state !== 'on') throw new Error('adaptateur non connecté');
     if (isCan === null) await readProtocol();          // protocole encore inconnu à la connexion
-    const stored = await readCodes('03', 0x43);
+    const main = await readCodes('03', 0x43);
+    const stored = main.codes;
+    let dead = false;
     const optional = async (cmd, sid) => {
-      try { return { codes: (await readCodes(cmd, sid)).filter((c) => !stored.includes(c)), error: false }; }
-      catch (e) { return { codes: [], error: !(e && (e.unsupported || e.nodata)) }; }
+      if (dead) return { codes: [], error: true };     // l'adaptateur ne répond plus : inutile de faire attendre
+      try {
+        const r = await readCodes(cmd, sid);
+        return { codes: r.codes.filter((c) => !stored.includes(c)), error: r.busy };
+      } catch (e) {
+        dead = /^pas de réponse/.test(e && e.message || '');
+        return { codes: [], error: !(e && (e.unsupported || e.nodata)) };
+      }
     };
     const pend = await optional('07', 0x47);
     const perm = await optional('0A', 0x4A);
-    return { stored, pending: pend.codes, permanent: perm.codes, pendingError: pend.error, permanentError: perm.error };
+    return { stored, partial: main.refused || main.busy, pending: pend.codes, permanent: perm.codes, pendingError: pend.error, permanentError: perm.error };
   }
 
   /* Renvoie true si l'effacement est confirmé, false si le véhicule n'a pas répondu clairement
-     (l'app relit alors les codes pour savoir). Lève une erreur si un calculateur refuse. */
+     (l'app relit alors les codes pour savoir). Lève une erreur si le véhicule refuse. */
   async function clearDTC() {
     if (state !== 'on') throw new Error('adaptateur non connecté');
     const res = await patient(() => query('04', 8000));
+    const done = res.msgs.some((b) => b[0] === 0x44);
     // 7F 04 78 n'est pas un refus : « effacement en cours, réponse à venir ».
-    const refused = res.msgs.find((b) => b[0] === 0x7F && b[1] === 0x04 && b[2] !== 0x78);
+    // 7F 04 11 / 12 à côté d'une confirmation : un calculateur secondaire qui n'a pas ce mode.
+    const refused = res.msgs.find((b) => b[0] === 0x7F && b[1] === 0x04 && b[2] !== 0x78 && !(done && (b[2] === 0x11 || b[2] === 0x12)));
     if (refused) throw new Error(refused[2] === 0x22 ? 'le véhicule refuse pour l\'instant. Contact mis, moteur arrêté, puis réessaie' : 'le véhicule a refusé la demande');
-    if (res.msgs.some((b) => b[0] === 0x44)) return true;
+    if (done) return true;
     await sleep(2000);                                 // laisse le temps à l'effacement de se terminer avant la relecture
     return false;
   }

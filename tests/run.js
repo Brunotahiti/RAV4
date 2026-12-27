@@ -5,6 +5,7 @@
 
    Lancer :  node tests/run.js            (tous les tests)
              node tests/run.js obd        (seulement ceux dont le nom contient « obd »)
+             PART=1/3 node tests/run.js   (un test sur trois, pour lancer trois processus)
    ========================================================================== */
 'use strict';
 const http = require('http');
@@ -15,6 +16,8 @@ const { chromium } = require('playwright');
 const ROOT = path.resolve(__dirname, '..');
 const SHOTS = process.env.SHOTS_DIR || '';
 const FILTER = (process.argv[2] || '').toLowerCase();
+// PART=1/3 : ne lance qu'un test sur trois (pour lancer la suite en plusieurs processus).
+const PART = /^(\d+)\/(\d+)$/.exec(process.env.PART || '');
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml',
   '.png': 'image/png', '.webmanifest': 'application/manifest+json', '.json': 'application/json' };
 
@@ -414,6 +417,50 @@ test('gps : horloge du téléphone recalée en arrière, le compteur reprend apr
   near(r.dist, 180, 25, 'distance (m)');                                     // 4 intervalles avant, 5 après
 });
 
+test('gps : sans vitesse native, une précision qui varie n\'arrête ni le compteur ni la distance', async () => {
+  for (const seq of [[5, 5, 18, 18], [8, 8, 8, 20]]) {
+    const page = await open();
+    await start(page);
+    const r = await page.evaluate((seq) => {
+      const t0 = Date.now() - 600000, lon = -149.56; let lat = -17.55, zero = 0;
+      for (let i = 0; i <= 120; i++) {
+        lat += 13.889 / 111320;                                                // 50 km/h
+        window.__gps.fix({ lat, lon, t: t0 + i * 1000, accuracy: seq[i % 4], speed: null });
+        if (i > 10 && !(speed.target > 40 && speed.target < 60)) zero++;
+      }
+      return { dist: trip.dist, zero };
+    }, seq);
+    near(r.dist, 1667, 100, seq + ' : distance (m)');
+    eq(r.zero, 0, seq + ' : secondes avec une vitesse fausse');
+    await page.ctx.close();
+  }
+});
+
+test('trajet : positions imprécises puis page rechargée, la distance n\'est pas comptée deux fois', async () => {
+  const page = await open();
+  await start(page);
+  await drive(page, { n: 121, kmh: 60 });                                      // 2 km précis
+  const st = await drive(page, { n: 300, kmh: 60, accuracy: 50 });             // 5 km à ±50 m, vitesse fournie
+  await page.evaluate(() => window.dispatchEvent(new Event('pagehide')));
+  await page.reload();
+  await start(page);
+  await page.evaluate((st) => window.__gps.fix({ lat: st.lat + 1000 / 111320, lon: st.lon, t: st.t + 60000, speed: 16.67, heading: 0 }), st);
+  const r = await page.evaluate(() => ({ dist: trip.dist, moving: trip.moving, total: trip.total }));
+  near(r.dist, 8000, 100, 'distance (m)');
+  assert(r.moving <= r.total + 1000 && r.total < 500000, 'durées : ' + JSON.stringify(r));
+});
+
+test('trajet : départ avec des positions imprécises, le temps roulé ne dépasse pas la durée totale', async () => {
+  const page = await open();
+  await start(page);
+  await drive(page, { n: 1, kmh: 0, native: false });
+  await drive(page, { n: 60, kmh: 30, native: false, accuracy: 60 });
+  await drive(page, { n: 1, kmh: 30, native: false });
+  const r = await page.evaluate(() => ({ dist: trip.dist, moving: trip.moving, total: trip.total }));
+  near(r.dist, 508, 20, 'distance (m)');
+  assert(r.moving <= r.total + 1, 'durées : ' + JSON.stringify(r));
+});
+
 const COUNT_BEEPS = `window.__osc = 0; (() => { const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return;
   const make = AC.prototype.createOscillator; AC.prototype.createOscillator = function () { window.__osc++; return make.call(this); }; })();`;
 
@@ -442,6 +489,21 @@ test('alerte de vitesse : un seul signal quand on roule au seuil, silence en arr
   await page.waitForFunction(() => window.__osc === 4, null, { timeout: 3000 });
   await page.evaluate(() => { lastBeep = performance.now() - 20000; });
   await page.waitForFunction(() => window.__osc === 6, null, { timeout: 3000 });
+});
+
+test('alerte de vitesse : une nouvelle limite plus haute arrête l\'alerte aussitôt', async () => {
+  const page = await open({ init: COUNT_BEEPS });
+  await start(page);
+  await page.click('#limit-btn');
+  await page.click('#limit-grid button[data-lim="50"]');
+  await drive(page, { n: 5, kmh: 62 });
+  await waitSpeed(page, 62);
+  await page.waitForSelector('#speedo.is-over');
+  await page.evaluate(() => document.getElementById('limit-btn').click());     // le panneau clignote : page.click attendrait qu'il soit immobile
+  await page.click('#limit-grid button[data-lim="60"]');                       // seuil 63 : 62 est permis
+  await drive(page, { n: 2, kmh: 62 });
+  await page.waitForFunction(() => !document.getElementById('speedo').classList.contains('is-over'), null, { timeout: 2000 });
+  eq(await shown(page), '62', 'vitesse toujours affichée');
 });
 
 test('démonstration : l\'historique réel n\'est ni complété ni effacé par la démonstration', async () => {
@@ -851,11 +913,76 @@ test('obd : calculateur « occupé » à la lecture des codes : nouvel essai, ja
 test('obd : réponse abîmée ou calculateur qui refuse, jamais « aucun code »', async () => {
   const page = await open();
   await obdConnect(page);
-  for (const raw of ['7E8 04 43 01 01 33 <DATA ERROR\r7EA 02 43 00', '7EA 02 43 00\rBUFFER FULL', '7E8 21 01 33 03 01 00 00 00\r7EA 02 43 00', '7E8 03 7F 03 21\r7EA 02 43 00', '7E8 03 7F 03 31\r7EA 02 43 00']) {
+  for (const raw of ['7E8 04 43 01 01 33 <DATA ERROR\r7EA 02 43 00', '7EA 02 43 00\rBUFFER FULL', '7E8 21 01 33 03 01 00 00 00\r7EA 02 43 00', '7E8 03 7F 03 21\r7EA 02 43 00', '7E8 03 7F 03 31',
+    '7E8 04 43 01 01\r7EA 02 43 00', '7E8 04 43 01 01 3\r7EA 02 43 00']) {
     await page.evaluate((raw) => { window.__elm.rawFor['03'] = raw; }, raw);
     await page.click('#dtc-read');
     await page.waitForFunction(() => !/en cours/.test(document.getElementById('dtc-list').textContent), null, { timeout: 25000 });
     assert(/Lecture impossible/.test(await text(page, '#dtc-list')), raw.replace(/\r/g, ' / ') + ' → ' + await text(page, '#dtc-list'));
+  }
+});
+
+test('obd : un calculateur refuse, l\'autre donne ses codes : ils sont affichés, et le manque est signalé', async () => {
+  const page = await open();
+  await obdConnect(page);
+  const read = async (raw) => {
+    await page.evaluate((raw) => { window.__elm.rawFor['03'] = raw; }, raw);
+    await page.click('#dtc-read');
+    await page.waitForFunction(() => !/en cours/.test(document.getElementById('dtc-list').textContent), null, { timeout: 25000 });
+    return page.evaluate(() => ({ codes: [...document.querySelectorAll('.dtc-code')].map((e) => e.textContent).join(','), warn: document.querySelectorAll('.dtc-warn').length, ok: document.querySelectorAll('.dtc-ok').length }));
+  };
+  let r = await read('7E8 04 43 01 01 33\r7EA 03 7F 03 31');
+  assert(/P0133/.test(r.codes) && r.warn === 1 && !r.ok, 'refus et code : ' + JSON.stringify(r));
+  r = await read('7E8 02 43 00\r7EA 03 7F 03 31');
+  assert(!r.ok && r.warn === 1, 'refus sans code : ' + JSON.stringify(r));
+  r = await read('7E8 04 43 01 01 33\r7EA 03 7F 03 11');
+  assert(/P0133/.test(r.codes) && !r.warn, 'mode absent du second calculateur : ' + JSON.stringify(r));
+});
+
+test('obd : sans identifiants, « en préparation » suivi de la réponse : code lu du premier coup', async () => {
+  const page = await open();
+  await obdConnect(page, () => { Object.assign(window.__elm, { noHeaders: true, multiEcu: false }); window.__elm.rawFor['03'] = '7F 03 78\r43 01 01 33'; });
+  await page.click('#dtc-read');
+  await page.waitForSelector('.dtc-code', { timeout: 15000 });
+  assert(/P0133/.test(await text(page, '#dtc-list')), await text(page, '#dtc-list'));
+});
+
+test('obd : ancien protocole, contact coupé : « NO DATA » n\'est pas « aucun code »', async () => {
+  const page = await open();
+  await obdConnect(page, () => { Object.assign(window.__elm, { canProtocol: false, dtcs: [], pendingDtcs: [], permanentDtcs: [] }); });
+  await page.evaluate(() => { ['03', '07', '0A'].forEach((c) => { window.__elm.rawFor[c] = 'NO DATA'; }); });
+  await page.click('#dtc-read');
+  await page.waitForSelector('.dtc-ok', { timeout: 15000 });                 // le véhicule est là : pas de réponse = pas de code
+  await page.evaluate(() => { window.__elm.ignitionOff = true; });
+  await page.click('#dtc-read');
+  await page.waitForFunction(() => /Lecture impossible/.test(document.getElementById('dtc-list').textContent), null, { timeout: 25000 });
+});
+
+test('obd : effacement confirmé, un calculateur secondaire sans ce mode : pas annoncé comme un refus', async () => {
+  const page = await open();
+  await obdConnect(page, () => { window.__elm.rawFor['04'] = '7E8 01 44\r7EA 03 7F 04 11'; });
+  await page.click('#dtc-read');
+  await page.waitForSelector('.dtc-code');
+  await page.click('#dtc-clear');
+  await page.click('#confirm-yes');
+  await page.waitForFunction(() => /Codes effacés/.test(document.getElementById('toast').textContent), null, { timeout: 8000 });
+});
+
+test('obd : le mauvais calculateur a répondu le premier : la valeur du moteur s\'affiche dès qu\'elle arrive', async () => {
+  const page = await open();
+  await obdConnect(page, () => { window.__elm.rawFor['010C'] = '7EA 04 41 0C 00 00'; });
+  await waitCell(page, 'rpm-val', '^0$');
+  await page.evaluate(() => { window.__elm.rawFor['010C'] = '7E8 04 41 0C 1C E8\r7EA 04 41 0C 00 00'; });
+  await waitCell(page, 'rpm-val', '^1850$', 3000);
+});
+
+test('obd : deux réinitialisations rapprochées de l\'adaptateur, les données reviennent vite', async () => {
+  const page = await open();
+  await obdConnect(page);
+  await waitCell(page, 'rpm-val', '^1850$');
+  for (const rpm of [2300, 2600]) {
+    await page.evaluate((rpm) => { window.__elm.selfReset(); window.__elm.car.rpm = rpm; }, rpm);
+    await waitCell(page, 'rpm-val', '^' + rpm + '$', 20000);
   }
 });
 
@@ -1082,8 +1209,27 @@ const SCREENS = [
 const SCREENS_PLAIN = [
   { name: 'petit-portrait', width: 360, height: 640 }, { name: 'tres-petit-portrait', width: 320, height: 568 },
   { name: 'telephone-portrait', width: 390, height: 844 }, { name: 'telephone-paysage', width: 844, height: 390 },
+  { name: 'mini-paysage', width: 568, height: 320 }, { name: 'petit-paysage', width: 640, height: 360 },
   { name: 'paysage-bas', width: 800, height: 360 }, { name: 'paysage-tres-bas', width: 800, height: 280 },
 ];
+test('affichage tête haute en thème jour : le message d\'entrée est lisible', async () => {
+  const page = await open({ init: "localStorage.setItem('ravdash.cfg', JSON.stringify({theme:'day'}));" });
+  await start(page);
+  await page.evaluate(() => setHud(true));
+  const lum = await page.evaluate(() => { const c = getComputedStyle(document.getElementById('toast')); return [c.color, c.backgroundColor].map((v) => v.match(/\d+/g).slice(0, 3).reduce((a, x) => a + Number(x), 0) / 3); });
+  assert(lum[0] - lum[1] > 150, 'texte et fond trop proches : ' + lum.join(' / '));
+});
+
+test('raccourcis : colonnes selon la largeur, noms jamais coupés au milieu d\'un mot', async () => {
+  for (const [w, h, cols] of [[360, 640, 2], [844, 390, 4], [1024, 600, 4], [1180, 820, 4]]) {
+    const page = await open({ viewport: { width: w, height: h } });
+    await start(page);
+    await page.click('.rail-btn[data-go="links"]');
+    eq(await page.evaluate(() => getComputedStyle(document.querySelector('.links-grid')).gridTemplateColumns.split(' ').length), cols, `colonnes à ${w}×${h}`);
+    await page.ctx.close();
+  }
+});
+
 for (const vp of SCREENS_PLAIN) {
   test(`mise en page sans OBD ${vp.name} (${vp.width}×${vp.height})`, async () => {
     const now = Date.now();
@@ -1228,8 +1374,9 @@ for (const vp of SCREENS) {
   browser = await chromium.launch({ args: ['--no-sandbox'] });
   if (SHOTS) fs.mkdirSync(SHOTS, { recursive: true });
   let failed = 0, ran = 0;
-  for (const t of tests) {
-    if (FILTER && !t.name.toLowerCase().includes(FILTER)) continue;
+  const chosen = tests.filter((t) => !FILTER || t.name.toLowerCase().includes(FILTER))
+    .filter((t, i) => !PART || i % Number(PART[2]) === Number(PART[1]) - 1);
+  for (const t of chosen) {
     ran++;
     const before = browser.contexts().length;
     try { await t.fn(); console.log('  ok   ' + t.name); }

@@ -121,7 +121,7 @@ avec un faux GPS et un faux adaptateur ELM327 qui reproduit les pièges du vrai 
 plusieurs calculateurs, réponses longues découpées ou entremêlées, « NO DATA », calculateur
 occupé, réponses en retard, liaison coupée, adaptateur qui se réinitialise. Ils couvrent le calcul de vitesse et de trajet, l'alerte, le thème, les raccourcis,
 la connexion OBD et les codes défaut, le fonctionnement hors connexion et la mise en page sur
-neuf tailles d'écran, avec et sans adaptateur. `node tests/run.js obd` ne lance que les tests dont le nom contient « obd ».
+onze tailles d'écran, avec et sans adaptateur. `node tests/run.js obd` ne lance que les tests dont le nom contient « obd ».
 
 Ce que les tests ne remplacent pas : un essai sur un vrai téléphone, avec un vrai adaptateur,
 dans la voiture.

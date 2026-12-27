@@ -107,7 +107,7 @@ function saveTrip(force) {
   // Dernière position fiable du trajet en cours : si le téléphone ferme la page pendant qu'on
   // est sur une autre app, la distance parcourue entre-temps pourra quand même être estimée.
   const a = gps.anchor;
-  store.set('ravdash.pos', trip.dist > 0 && a ? { lat: a.lat, lon: a.lon, t: a.t } : null);
+  store.set('ravdash.pos', trip.dist > 0 && a ? { lat: a.lat, lon: a.lon, t: a.t, dist: a.dist, last: gps.last ? gps.last.t : a.t } : null);
 }
 function archiveTrip() {
   if (trip.dist >= 100) {
@@ -154,7 +154,7 @@ function renderHistory() {
 /* ------------------------------------------------------------------ GPS */
 const GOOD_ACC = 35;                 // précision (m) en dessous de laquelle une position est fiable
 const gps = { watch: null, last: null, trail: [], prevKmh: null, recent: [], lastSpeedAt: 0, lastFixAt: 0,
-  live: false, rejects: 0, streak: 0, old: 0, coarseTold: false, state: 'wait',
+  live: false, rejects: 0, prevAt: 0, streak: 0, old: 0, coarseTold: false, state: 'wait',
   anchor: null,                      // dernière position fiable, avec la distance du trajet à cet instant
   unc: 0,                            // secondes écoulées depuis l'ancre sans distance comptée
   gap: 0 };                          // dont : secondes d'interruption (pas de position du tout)
@@ -210,7 +210,11 @@ function onFix(pos) {
       const worst = Math.max(first.acc, acc);
       const moving = haversine(first, fix) >= Math.max(6, Math.abs(first.acc - acc) > 8 ? worst : worst * 0.5);
       gps.streak = moving ? gps.streak + 1 : 0;
-      if (gps.streak >= 2) kmh = Math.abs(ref.acc - acc) > 8 ? null : (haversine(ref, fix) / ((t - ref.t) / 1000)) * 3.6;
+      if (gps.streak >= 2) {
+        let r = null;                                                // point de précision comparable, le plus récent vieux d'au moins 1,5 s
+        for (const f of gps.trail) if (Math.abs(f.acc - acc) <= 8 && t - f.t >= 800 && (!r || t - f.t >= 1500)) r = f;
+        kmh = r ? (haversine(r, fix) / ((t - r.t) / 1000)) * 3.6 : null;
+      }
       else if (gps.streak === 0) kmh = 0;                            // (1 : peut-être un départ, on attend la mesure suivante)
     }
   }
@@ -220,12 +224,13 @@ function onFix(pos) {
   // Vitesse qui bondit d'un coup (saut de position, mesure aberrante) : on l'écarte, deux fois de
   // suite au plus, et on compte la distance de cette seconde à la vitesse précédente.
   let held = null;
-  if (kmh != null && gps.prevKmh != null && kmh - gps.prevKmh > 45 * Math.max(1, dt) && gps.rejects < 2) {
+  if (kmh != null && gps.prevKmh != null && kmh - gps.prevKmh > 45 * Math.max(1, dt, (t - gps.prevAt) / 1000) && gps.rejects < 2) {
     gps.rejects++; held = gps.prevKmh; kmh = null;
   } else if (kmh != null) gps.rejects = 0;
   const v = kmh != null ? kmh : held;                                // vitesse retenue pour la distance
 
   /* Trajet */
+  const fresh = !trip.startedAt;                                     // trajet pas encore commencé avant cette position
   if (prev && dt > 0) {
     if (dt <= 10) {
       if (v != null && v >= 2) {
@@ -251,9 +256,10 @@ function onFix(pos) {
         trip.moving += Math.min(gps.unc, d / 8.3) * 1000;
         if (!trip.startedAt) trip.startedAt = Date.now() - gps.unc * 1000;
       }
-      if (trip.startedAt) trip.total += gps.gap * 1000;
+      if (trip.startedAt) trip.total += (fresh ? gps.unc : gps.gap) * 1000;
     }
-    gps.anchor = { lat: fix.lat, lon: fix.lon, t, dist: trip.dist }; gps.unc = 0; gps.gap = 0;
+    // L'ancre n'avance que si la distance est comptée jusqu'ici : sinon ces secondes seraient perdues.
+    if (!a || v != null || gps.unc > 10) { gps.anchor = { lat: fix.lat, lon: fix.lon, t, dist: trip.dist }; gps.unc = 0; gps.gap = 0; }
   }
   if (kmh != null) {
     gps.recent.push(kmh);
@@ -264,7 +270,7 @@ function onFix(pos) {
     }
     speed.target = kmh; speed.known = true; speed.src = 'gps'; gps.live = true; gps.lastSpeedAt = performance.now();
   }
-  if (kmh != null || dt > 10) gps.prevKmh = kmh;
+  if (kmh != null || dt > 10) { gps.prevKmh = kmh; gps.prevAt = t; }
   gps.last = fix;
   gps.lastFixAt = performance.now();
   trip.lastT = Date.now();
@@ -299,8 +305,10 @@ function startGps() {
   if (!gps.last && trip.dist > 0) {                                  // page rechargée en cours de trajet : on reprend d'où on en était
     const p = store.get('ravdash.pos', null);
     if (p && [p.lat, p.lon, p.t].every(Number.isFinite) && Math.abs(Date.now() - p.t) < TRIP_IDLE_MS) {
-      gps.last = { lat: p.lat, lon: p.lon, t: p.t, acc: 5 };
-      gps.anchor = { lat: p.lat, lon: p.lon, t: p.t, dist: trip.dist };
+      // dist : distance du trajet à cette position ; last : heure de la dernière position reçue, même imprécise.
+      const ok = Number.isFinite(p.dist) && p.dist >= 0 && p.dist <= trip.dist && Number.isFinite(p.last) && p.last >= p.t;
+      gps.last = { lat: p.lat, lon: p.lon, t: ok ? p.last : p.t, acc: 5 };
+      gps.anchor = { lat: p.lat, lon: p.lon, t: p.t, dist: ok ? p.dist : trip.dist };
     }
   }
   setGps('wait', 'Recherche GPS…');
@@ -366,13 +374,15 @@ function drawSpeed() {
 }
 
 /* ------------------------------------------------------------------ alerte de vitesse */
-let over = false, lastBeep = 0, audio = null;
+let over = false, overEdge = 0, lastBeep = 0, audio = null;
 function checkLimit(shown) {
   const lim = cfg.limit;
   const edge = lim + Number(cfg.tol);
   // Une fois l'alerte lancée, elle ne s'arrête que 2 sous le seuil : pas de clignotement ni de
   // rafale de bips quand on roule pile à la limite.
-  const nowOver = lim > 0 && shown != null && (over ? shown > edge - 2 : shown > edge);
+  // Cela ne vaut que pour le seuil qui a déclenché l'alerte, pas si on vient d'en choisir un autre.
+  const nowOver = lim > 0 && shown != null && (over && edge === overEdge ? shown > edge - 2 : shown > edge);
+  overEdge = edge;
   if (nowOver !== over) {
     over = nowOver;
     $('speedo').classList.toggle('is-over', over);
@@ -467,8 +477,8 @@ function tick() {
 const WMO = {
   0: ['☀️', 'Ciel dégagé'], 1: ['🌤️', 'Peu nuageux'], 2: ['⛅', 'Nuageux'], 3: ['☁️', 'Couvert'],
   45: ['🌫️', 'Brouillard'], 48: ['🌫️', 'Brouillard givrant'],
-  51: ['🌦️', 'Bruine légère'], 53: ['🌦️', 'Bruine'], 55: ['🌦️', 'Bruine forte'], 56: ['🌧️', 'Bruine verglaçante'], 57: ['🌧️', 'Bruine verglaçante'],
-  61: ['🌧️', 'Pluie légère'], 63: ['🌧️', 'Pluie'], 65: ['🌧️', 'Forte pluie'], 66: ['🌧️', 'Pluie verglaçante'], 67: ['🌧️', 'Pluie verglaçante'],
+  51: ['🌦️', 'Bruine légère'], 53: ['🌦️', 'Bruine'], 55: ['🌦️', 'Bruine forte'], 56: ['🌧️', 'Bruine givrante'], 57: ['🌧️', 'Bruine givrante'],
+  61: ['🌧️', 'Pluie légère'], 63: ['🌧️', 'Pluie'], 65: ['🌧️', 'Forte pluie'], 66: ['🌧️', 'Pluie givrante'], 67: ['🌧️', 'Pluie givrante'],
   71: ['🌨️', 'Neige légère'], 73: ['🌨️', 'Neige'], 75: ['❄️', 'Forte neige'], 77: ['🌨️', 'Grésil'],
   80: ['🌦️', 'Averses'], 81: ['🌧️', 'Averses'], 82: ['⛈️', 'Fortes averses'], 85: ['🌨️', 'Averses de neige'], 86: ['🌨️', 'Averses de neige'],
   95: ['⛈️', 'Orage'], 96: ['⛈️', 'Orage, grêle'], 99: ['⛈️', 'Orage, grêle'],
@@ -715,11 +725,12 @@ function setupObd() {
       const scope = '<div class="muted small">Seuls les codes du moteur et de la dépollution passent par cette prise : les voyants ABS, airbag, etc. demandent l\'outil d\'un garagiste.</div>';
       // Codes en attente ou permanents que le véhicule n'a pas pu donner : on le dit, sans annoncer « aucun code ».
       const missing = [res.pendingError && 'en attente', res.permanentError && 'permanents'].filter(Boolean);
-      const warn = missing.length ? `<div class="dtc-warn">Codes ${missing.join(' et ')} : lecture impossible. Appuie de nouveau sur « Lire ».</div>` : '';
+      const warn = (res.partial ? '<div class="dtc-warn">Un calculateur n\'a pas donné ses codes : la liste est peut-être incomplète.</div>' : '')
+        + (missing.length ? `<div class="dtc-warn">Codes ${missing.join(' et ')} : lecture impossible. Appuie de nouveau sur « Lire ».</div>` : '');
       const tag = (c) => `<span class="dtc-code">${escapeHtml(c)}</span>`;
       list.className = 'dtc-list';
       if (!res.stored.length && !res.pending.length && !permanent.length) {
-        list.innerHTML = (missing.length ? '<span>Aucun code confirmé.</span>' : '<span class="dtc-ok">Aucun code défaut moteur enregistré.</span>') + warn + scope;
+        list.innerHTML = (res.partial ? '<span>Aucun code dans les réponses reçues.</span>' : missing.length ? '<span>Aucun code confirmé.</span>' : '<span class="dtc-ok">Aucun code défaut moteur enregistré.</span>') + warn + scope;
         $('dtc-clear').hidden = true;
       } else {
         list.innerHTML = (res.stored.length ? res.stored.map(tag).join('') : '')

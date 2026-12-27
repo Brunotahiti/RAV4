@@ -55,7 +55,7 @@ small{font-size:.42em;font-weight:600;color:var(--dim);margin-left:.3em;letter-s
 }
 
 /* ---------- Bandeau d'état ---------- */
-.status{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 14px 4px;min-height:40px;}
+.status{position:relative;z-index:2;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 14px 4px;min-height:40px;}
 .st-clock{display:flex;align-items:baseline;gap:10px;min-width:0;white-space:nowrap;}
 #clock{font-size:22px;font-weight:700;font-variant-numeric:tabular-nums;}
 #date{font-size:13px;color:var(--dim);overflow:hidden;text-overflow:ellipsis;}
@@ -150,10 +150,12 @@ body[data-theme="day"] .g-track{stroke:var(--line);}
 .t-label{font-size:11px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;color:var(--dim);}
 .t-val{font-size:clamp(22px,7cqh,34px);font-weight:700;line-height:1.15;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
 .t-sub{font-size:13px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+@media (orientation:portrait){.t-val{font-size:clamp(20px,8.4cqw,34px);}}
 /* Portrait sans données moteur : trois tuiles côte à côte, donc un texte à la mesure de leur largeur. */
 @media (orientation:portrait){
   .drive-side:not(:has(.tile-obd:not([hidden]))) .tile{padding:10px 8px;}
   .drive-side:not(:has(.tile-obd:not([hidden]))) .t-val{font-size:clamp(17px,5.6cqw,34px);}
+  .drive-side:not(:has(.tile-obd:not([hidden]))) .t-sub{font-size:clamp(11px,3.4cqw,13px);line-height:1.2;white-space:normal;}
 }
 
 /* ---------- Cellules (trajet, moteur) ---------- */
@@ -177,7 +179,7 @@ body[data-theme="day"] .g-track{stroke:var(--line);}
 .h-row b{font-weight:700;}
 .h-row span{color:var(--dim);font-size:14px;text-align:right;white-space:nowrap;}
 .h-row span:first-child{text-align:left;color:var(--txt);}
-@media (max-width:480px){                                       /* écran étroit : la date sur sa propre ligne */
+@media (max-width:600px){                                       /* écran étroit : la date sur sa propre ligne */
   .h-row{grid-template-columns:repeat(3,minmax(0,1fr));}
   .h-row span:first-child{grid-column:1/-1;}
   .h-row span:nth-child(2){text-align:left;}
@@ -206,12 +208,14 @@ body[data-theme="day"] .g-track{stroke:var(--line);}
 .dtc-warn{color:var(--amber);font-weight:600;}
 
 /* ---------- Raccourcis ---------- */
-.links-grid{display:grid;gap:10px;grid-template-columns:repeat(auto-fill,minmax(136px,1fr));}
+.links-grid{display:grid;gap:10px;grid-template-columns:repeat(2,minmax(0,1fr));}
+@container (min-width:560px){.links-grid{grid-template-columns:repeat(3,minmax(0,1fr));}}
+@container (min-width:720px){.links-grid{grid-template-columns:repeat(4,minmax(0,1fr));}}
 .link{display:flex;align-items:center;gap:12px;min-height:68px;padding:10px 14px;border-radius:var(--r);
   background:var(--panel);border:1px solid var(--line);color:var(--txt);text-decoration:none;font-weight:600;font-size:16px;min-width:0;}
 .link:active{background:var(--panel-2);}
 .link .l-ico{font-size:28px;line-height:1;flex-shrink:0;}
-.link .l-txt{min-width:0;overflow:hidden;line-height:1.2;overflow-wrap:anywhere;}
+.link .l-txt{min-width:0;overflow:hidden;line-height:1.2;overflow-wrap:break-word;text-align:left;}
 .link .l-txt em{display:block;font-style:normal;font-weight:500;font-size:12px;color:var(--dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 .link.is-empty{border-style:dashed;color:var(--dim);}
 
@@ -278,10 +282,13 @@ body[data-theme="day"] .g-track{stroke:var(--line);}
   font-size:15px;font-weight:600;text-align:center;box-shadow:0 12px 32px rgba(0,0,0,.45);}
 /* Le message ne recouvre jamais la vitesse : sous le compteur en portrait, à sa droite en paysage. */
 @media (orientation:portrait){.toast{top:auto;bottom:calc(76px + var(--sb));}}
-@media (orientation:landscape){.toast{left:48%;}}
+@media (orientation:landscape){
+  /* 106px + largeur du compteur (même calcul que --sp dans .view-drive) : juste après son bord droit. */
+  .toast{left:calc(var(--sl) + 106px + min(100vh - var(--st) - var(--sb) - 60px, (100vw - var(--sl) - var(--sr) - 76px) * .58));}
+}
 
 /* ---------- Affichage tête haute : seul le compteur, en miroir ---------- */
-body[data-hud="1"]{--bg:#000;--panel-2:#111;--go:#3ddc97;--warn:#ff4d5e;--dim:#8696ab;}   /* couleurs de nuit, même en thème jour */
+body[data-hud="1"]{--bg:#000;--panel:#0f141b;--panel-2:#111;--line:#222c39;--txt:#f2f6fb;--go:#3ddc97;--warn:#ff4d5e;--dim:#8696ab;}   /* couleurs de nuit, même en thème jour */
 body[data-hud="1"] .g-track{stroke:#111;}
 body[data-hud="1"] .status,body[data-hud="1"] .rail,body[data-hud="1"] .drive-side,body[data-hud="1"] .limit{display:none;}
 body[data-hud="1"] .app{grid-template:"stage" minmax(0,1fr) / minmax(0,1fr);}
