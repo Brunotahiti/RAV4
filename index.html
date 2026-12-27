@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, maximum-scale=1.0, user-scalable=no">
+<meta name="theme-color" content="#0b0f14">
+<meta name="description" content="RAV-Dash : tableau de bord auto pour téléphone monté sur le pare-brise — compteur GPS, ordinateur de trajet, boussole, horloge, météo et lanceurs rapides. Thème jour/nuit automatique.">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="RAV-Dash">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/icon.svg">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="app.css">
+<title>RAV-Dash</title>
+</head>
+<body data-theme="night" data-view="drive">
+
+  <!-- ====== ÉCRAN D'ACCUEIL / PERMISSION ====== -->
+  <div id="gate" class="gate">
+    <div class="gate-card">
+      <div class="gate-logo">RAV·DASH</div>
+      <p class="gate-sub">Tableau de bord pour ton RAV4</p>
+      <ul class="gate-feat">
+        <li>🛰️ Compteur de vitesse GPS</li>
+        <li>🧭 Boussole &amp; ordinateur de trajet</li>
+        <li>🌤️ Horloge &amp; météo locale</li>
+        <li>🚀 Lanceurs Maps · Musique · Appel</li>
+      </ul>
+      <button id="start-btn" class="gate-btn">Démarrer le tableau de bord</button>
+      <p class="gate-note">Autorise la localisation quand le téléphone le demande.<br>
+      Garde les yeux sur la route — règle tout à l'arrêt.</p>
+    </div>
+  </div>
+
+  <!-- ====== BARRE DU HAUT ====== -->
+  <header class="topbar">
+    <div class="tb-left">
+      <span id="clock" class="clock">--:--</span>
+      <span id="date" class="date">—</span>
+    </div>
+    <div class="tb-center">
+      <span id="gps-dot" class="gps-dot" title="État GPS"></span>
+      <span id="gps-txt" class="gps-txt">GPS…</span>
+    </div>
+    <div class="tb-right">
+      <button class="icon-btn" id="btn-theme" title="Jour / Nuit" aria-label="Thème">🌙</button>
+      <button class="icon-btn" id="btn-full" title="Plein écran" aria-label="Plein écran">⛶</button>
+      <button class="icon-btn" id="btn-settings" title="Réglages" aria-label="Réglages">⚙️</button>
+    </div>
+  </header>
+
+  <!-- ====== NAV ONGLETS ====== -->
+  <nav class="tabs">
+    <button class="tab is-active" data-go="drive">Conduite</button>
+    <button class="tab" data-go="trip">Trajet</button>
+    <button class="tab" data-go="launch">Lanceurs</button>
+  </nav>
+
+  <main class="stage">
+
+    <!-- ====== VUE CONDUITE ====== -->
+    <section class="view view-drive" data-view="drive">
+      <div class="speedo">
+        <svg viewBox="0 0 200 200" class="speedo-svg" aria-hidden="true">
+          <circle class="sp-track" cx="100" cy="100" r="88"/>
+          <circle class="sp-arc" cx="100" cy="100" r="88" id="sp-arc"/>
+        </svg>
+        <div class="speedo-core">
+          <div id="speed-val" class="speed-val">0</div>
+          <div id="speed-unit" class="speed-unit">km/h</div>
+        </div>
+      </div>
+
+      <div class="drive-side">
+        <div class="mini">
+          <div class="mini-label">Cap</div>
+          <div class="mini-val"><span id="heading-card">—</span></div>
+          <div class="mini-sub"><span id="heading-deg">—</span>°</div>
+        </div>
+        <div class="mini">
+          <div class="mini-label">Altitude</div>
+          <div class="mini-val"><span id="alt-val">—</span></div>
+          <div class="mini-sub">m</div>
+        </div>
+        <div class="mini weather" id="weather-card">
+          <div class="mini-label">Météo</div>
+          <div class="mini-val"><span id="wx-icon">·</span> <span id="wx-temp">—</span>°</div>
+          <div class="mini-sub" id="wx-desc">—</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ====== VUE TRAJET ====== -->
+    <section class="view view-trip" data-view="trip" hidden>
+      <div class="trip-grid">
+        <div class="trip-cell big">
+          <div class="tc-label">Distance</div>
+          <div class="tc-val"><span id="t-dist">0.0</span><span class="tc-u">km</span></div>
+        </div>
+        <div class="trip-cell">
+          <div class="tc-label">Durée</div>
+          <div class="tc-val"><span id="t-time">00:00</span></div>
+        </div>
+        <div class="trip-cell">
+          <div class="tc-label">V. moyenne</div>
+          <div class="tc-val"><span id="t-avg">0</span><span class="tc-u">km/h</span></div>
+        </div>
+        <div class="trip-cell">
+          <div class="tc-label">V. max</div>
+          <div class="tc-val"><span id="t-max">0</span><span class="tc-u">km/h</span></div>
+        </div>
+        <div class="trip-cell">
+          <div class="tc-label">Temps roulé</div>
+          <div class="tc-val"><span id="t-moving">00:00</span></div>
+        </div>
+      </div>
+      <button id="t-reset" class="wide-btn danger">Réinitialiser le trajet</button>
+    </section>
+
+    <!-- ====== VUE LANCEURS ====== -->
+    <section class="view view-launch" data-view="launch" hidden>
+      <div class="launch-grid">
+        <a class="launch" href="https://maps.google.com/?q=my+location" data-nav="maps">
+          <span class="lc-ico">🗺️</span><span class="lc-txt">Google Maps</span></a>
+        <a class="launch" href="https://waze.com/ul" data-nav="waze">
+          <span class="lc-ico">🚗</span><span class="lc-txt">Waze</span></a>
+        <a class="launch" href="https://open.spotify.com" data-nav="spotify">
+          <span class="lc-ico">🎵</span><span class="lc-txt">Spotify</span></a>
+        <a class="launch" href="https://music.youtube.com" data-nav="ytm">
+          <span class="lc-ico">▶️</span><span class="lc-txt">YT Music</span></a>
+        <a class="launch" href="tel:" data-nav="tel">
+          <span class="lc-ico">📞</span><span class="lc-txt">Téléphone</span></a>
+        <a class="launch" href="sms:" data-nav="sms">
+          <span class="lc-ico">💬</span><span class="lc-txt">Messages</span></a>
+        <a class="launch" href="https://www.radio.fr" data-nav="radio">
+          <span class="lc-ico">📻</span><span class="lc-txt">Radio</span></a>
+        <a class="launch" href="https://weather.com" data-nav="wx">
+          <span class="lc-ico">🌦️</span><span class="lc-txt">Météo</span></a>
+      </div>
+      <p class="launch-note">Les liens s'ouvrent dans l'app installée si disponible. Personnalise-les dans le code (fichier <code>index.html</code>).</p>
+    </section>
+
+  </main>
+
+  <!-- ====== PANNEAU RÉGLAGES ====== -->
+  <div id="settings" class="sheet" hidden>
+    <div class="sheet-inner">
+      <div class="sheet-head">
+        <h2>Réglages</h2>
+        <button class="icon-btn" id="set-close" aria-label="Fermer">✕</button>
+      </div>
+
+      <div class="set-row">
+        <label>Unité de vitesse</label>
+        <div class="seg" id="seg-unit">
+          <button data-val="kmh" class="is-active">km/h</button>
+          <button data-val="mph">mph</button>
+        </div>
+      </div>
+
+      <div class="set-row">
+        <label>Thème</label>
+        <div class="seg" id="seg-theme">
+          <button data-val="auto" class="is-active">Auto</button>
+          <button data-val="day">Jour</button>
+          <button data-val="night">Nuit</button>
+        </div>
+      </div>
+
+      <div class="set-row">
+        <label>Garder l'écran allumé</label>
+        <div class="seg" id="seg-wake">
+          <button data-val="on" class="is-active">Oui</button>
+          <button data-val="off">Non</button>
+        </div>
+      </div>
+
+      <div class="set-row">
+        <label>Taille de la vitesse</label>
+        <div class="seg" id="seg-size">
+          <button data-val="m">Normale</button>
+          <button data-val="l" class="is-active">Grande</button>
+          <button data-val="xl">Énorme</button>
+        </div>
+      </div>
+
+      <div class="set-info">
+        <div>Précision GPS : <span id="set-acc">—</span> m</div>
+        <div>Écran éveillé : <span id="set-wake-state">—</span></div>
+      </div>
+      <p class="set-ver">RAV·Dash v1.0 — conçu pour ton RAV4.</p>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" hidden></div>
+
+  <script src="app.js"></script>
+</body>
+</html>
